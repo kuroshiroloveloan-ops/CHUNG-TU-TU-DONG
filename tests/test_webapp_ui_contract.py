@@ -113,3 +113,34 @@ def test_list_chung_tu_task_mode_ui_elements_present(tmp_path: Path):
     assert "btn-hist-list-ct" in js
     assert "list_chung_tu_truck_info" in js
     assert "task-switcher" in css
+
+
+def test_ui_polish_scrollbar_unblocked_nowrap_pills_job_select_and_task_switcher(tmp_path: Path):
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "po_ledger",
+    )
+    client = TestClient(app)
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+
+    # 1. Tabpanels must NOT overlay hidden="until-found" on grid-area: 1 / 1 (blocks table horizontal scrollbar drag)
+    assert 'hidden="until-found"' not in html
+    assert 'setAttribute("hidden", "until-found")' not in js
+    assert "grid-area: 1 / 1" not in css
+
+    # 2. Pills must never wrap onto 2 lines (e.g. "Bước có / xe")
+    pill_rule = re.search(r"\.pill\s*\{([^}]*)\}", css)
+    assert pill_rule is not None
+    assert "white-space: nowrap" in pill_rule.group(1)
+
+    # 3. Task 2 job dropdown option label shows only batch + date (no total_pcs quantity)
+    fn_match = re.search(r"function renderListCtJobOptions\b(.*?)function setTaskMode\b", js, flags=re.DOTALL)
+    assert fn_match is not None
+    assert "total_pcs" not in fn_match.group(1)
+
+    # 4. Task switcher uses clean structured title + subtitle spans
+    assert "task-switch-title" in html
+    assert "task-switch-sub" in html

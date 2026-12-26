@@ -83,7 +83,10 @@
           aria-controls="task-panel-declaration"
         >
           <span class="task-switch-num" aria-hidden="true">1</span>
-          <span class="task-switch-label">Mở tờ khai &amp; Trừ PO</span>
+          <span class="task-switch-copy">
+            <span class="task-switch-title">Mở tờ khai &amp; Trừ PO</span>
+            <span class="task-switch-sub">Tạo bộ hồ sơ &amp; đóng dấu</span>
+          </span>
         </button>
         <button
           type="button"
@@ -93,7 +96,10 @@
           aria-controls="task-panel-list-ct"
         >
           <span class="task-switch-num" aria-hidden="true">2</span>
-          <span class="task-switch-label">List chứng từ &amp; BBGN (Có xe)</span>
+          <span class="task-switch-copy">
+            <span class="task-switch-title">List chứng từ &amp; BBGN</span>
+            <span class="task-switch-sub">Điền biển số khi có xe</span>
+          </span>
         </button>
       </div>
 
@@ -256,7 +262,7 @@
 
       <div id="task-panel-list-ct" class="task-panel" hidden>
         <div class="section-head">
-          <h2 id="list-ct-heading">2. List chứng từ &amp; BBGN (Khi có xe)</h2>
+          <h2 id="list-ct-heading">2. List chứng từ &amp; BBGN</h2>
           <span class="pill pill-info">Bước có xe</span>
         </div>
 
@@ -505,7 +511,7 @@
             </div>
           </div>
 
-          <div role="tabpanel" id="panel-po" aria-labelledby="tab-po" hidden="until-found">
+          <div role="tabpanel" id="panel-po" aria-labelledby="tab-po" hidden>
             <div class="panel-inner">
               <div tabindex="0" role="region" aria-labelledby="cap-po" class="table-wrapper">
                 <table>
@@ -531,7 +537,7 @@
             </div>
           </div>
 
-          <div role="tabpanel" id="panel-packing" aria-labelledby="tab-packing" hidden="until-found">
+          <div role="tabpanel" id="panel-packing" aria-labelledby="tab-packing" hidden>
             <div class="panel-inner">
               <div tabindex="0" role="region" aria-labelledby="cap-packing" class="table-wrapper">
                 <table>
@@ -557,7 +563,7 @@
             </div>
           </div>
 
-          <div role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden="until-found">
+          <div role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden>
             <div class="panel-inner">
               <div id="history-list" class="history-list">
                 <p class="empty-cell">Chưa có bộ chứng từ nào được tạo trong ứng dụng.</p>

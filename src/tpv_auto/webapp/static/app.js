@@ -267,11 +267,10 @@ function selectTab(targetTab, focusTab = false) {
   }
   for (const p of panels) {
     const match = p.id === targetTab.dataset.panel;
+    p.hidden = !match;
     if (match) {
-      p.removeAttribute("hidden");
       p.tabIndex = 0;
     } else {
-      p.setAttribute("hidden", "until-found");
       p.removeAttribute("tabindex");
     }
   }
@@ -1664,8 +1663,7 @@ function renderListCtJobOptions(forceJobId = null) {
   const prevId = forceJobId || state.lctSelectedJobId || selectListCtJob.value;
   selectListCtJob.innerHTML = jobs
     .map((j) => {
-      const truckTag = j.list_chung_tu_truck_info ? ` · [Đã điền: ${j.list_chung_tu_truck_info}]` : "";
-      const label = `${j.summary.invoice_base_no} · Ngày ${j.summary.delivery_date} (${fmtInt(j.summary.total_pcs)} pcs)${truckTag}`;
+      const label = `${j.summary.invoice_base_no} · Ngày ${j.summary.delivery_date}`;
       return `<option value="${esc(j.job_id)}">${esc(label)}</option>`;
     })
     .join("");
