@@ -1,0 +1,19 @@
+# Runtime & user sensitive data (never commit PO ledgers or generated declarations!)
+app_data/
+**/app_data/
+
+# Build outputs & virtual environments
+.venv/
+dist/
+build/
+*.spec
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.tmp
+~$*

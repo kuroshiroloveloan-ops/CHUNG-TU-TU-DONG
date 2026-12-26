@@ -1,0 +1,964 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CustomsHub — Hệ Thống Chứng Từ Xuất Hàng</title>
+  <meta name="description" content="Hệ thống tự động hóa chứng từ xuất nhập khẩu, lưu trữ Sổ Cái Tồn PO trừ lùi FIFO, đối chiếu lịch giao và xuất bộ tờ khai Hải quan, Khách hàng, List chứng từ &amp; BBGN.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%231D4ED8'/%3E%3Cstop offset='100%25' stop-color='%23172554'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='3' y='3' width='58' height='58' rx='14' fill='url(%23g)'/%3E%3Crect x='5' y='5' width='54' height='54' rx='12' fill='none' stroke='%2393C5FD' stroke-opacity='0.32' stroke-width='1.5'/%3E%3Cpolygon points='32,13 49,22.5 32,32 15,22.5' fill='%23F8FAFC'/%3E%3Cpolygon points='15,22.5 32,32 32,50 15,40.5' fill='%2393C5FD'/%3E%3Cpolygon points='49,22.5 32,32 32,50 49,40.5' fill='%233B82F6'/%3E%3Ccircle cx='46' cy='45' r='10' fill='%23F59E0B' stroke='%23172554' stroke-width='2.5' paint-order='stroke'/%3E%3Cpath d='M42.5 45h7M46.5 41.5L50 45l-3.5 3.5' fill='none' stroke='%23FFFFFF' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Chuyển tới khu vực làm chứng từ</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="44" height="44" viewBox="0 0 64 64" focusable="false">
+            <defs>
+              <linearGradient id="customshub-bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#1D4ED8"/>
+                <stop offset="100%" stop-color="#172554"/>
+              </linearGradient>
+            </defs>
+            <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#customshub-bg)"/>
+            <rect x="5" y="5" width="54" height="54" rx="12" fill="none" stroke="#93C5FD" stroke-opacity="0.32" stroke-width="1.5"/>
+            <polygon points="32,13 49,22.5 32,32 15,22.5" fill="#F8FAFC"/>
+            <polygon points="15,22.5 32,32 32,50 15,40.5" fill="#93C5FD"/>
+            <polygon points="49,22.5 32,32 32,50 49,40.5" fill="#3B82F6"/>
+            <circle cx="46" cy="45" r="10" fill="#F59E0B" stroke="#172554" stroke-width="2.5" paint-order="stroke"/>
+            <path d="M42.5 45h7M46.5 41.5L50 45l-3.5 3.5" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">CustomsHub — Hệ Thống Chứng Từ Xuất Hàng</h1>
+          <p class="brand-sub">Tự động hóa Hồ sơ Hải quan · Sổ Cái PO FIFO · Đa khách hàng</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="active-profile-badge" class="pill pill-profile" title="Hồ sơ khách hàng đang mở làm việc">
+          Hồ sơ đang mở: <strong>PIONEER TPV</strong>
+        </span>
+        <span id="catalog-badge" class="pill pill-neutral">Danh mục: đang tải...</span>
+        <button type="button" id="btn-open-catalog" class="btn btn-secondary">
+          Danh mục Mã hàng &amp; Đơn giá
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="wrap main-grid">
+    <!-- Left / Top Column: Input Form -->
+    <section class="card form-panel" aria-label="Bảng điều khiển làm chứng từ">
+      <div class="task-switcher" role="group" aria-label="Chọn tác vụ làm việc">
+        <button
+          type="button"
+          id="btn-mode-declaration"
+          class="task-switch-btn is-active"
+          aria-pressed="true"
+          aria-controls="task-panel-declaration"
+        >
+          <span class="task-switch-num" aria-hidden="true">1</span>
+          <span class="task-switch-label">Mở tờ khai &amp; Trừ PO</span>
+        </button>
+        <button
+          type="button"
+          id="btn-mode-list-ct"
+          class="task-switch-btn"
+          aria-pressed="false"
+          aria-controls="task-panel-list-ct"
+        >
+          <span class="task-switch-num" aria-hidden="true">2</span>
+          <span class="task-switch-label">List chứng từ &amp; BBGN (Có xe)</span>
+        </button>
+      </div>
+
+      <div id="task-panel-declaration" class="task-panel">
+        <div class="section-head">
+          <h2 id="upload-form-heading">1. Hồ sơ đầu vào lô xuất</h2>
+          <button type="button" id="btn-reset-form" class="btn-text">Làm mới phiên ngày</button>
+        </div>
+
+        <form id="generator-form" action="/api/preview" method="POST" enctype="multipart/form-data" novalidate>
+        <fieldset class="fieldset-clean">
+          <legend class="fieldset-legend">Bấm vào từng ô để xem chi tiết · Dùng nút riêng để tải file</legend>
+
+          <!-- File 1: Persistent Master PO Ledger -->
+          <div class="upload-slot slot-card" id="slot-po">
+            <button type="button" id="btn-inspect-po" class="slot-inspect-body" aria-describedby="summary-po-ledger">
+              <span class="slot-top-row">
+                <span class="slot-step">File 1 · Sổ lưu tự động</span>
+                <span id="badge-po-state" class="pill pill-neutral">Đang kiểm tra...</span>
+              </span>
+              <span class="slot-title">Sổ Cái Tồn PO trừ lùi (FIFO)</span>
+              <span id="summary-po-ledger" class="slot-hint">
+                Bấm vào đây để mở bảng chi tiết tồn PO, sửa tay số lượng tồn hoặc đối chiếu.
+              </span>
+              <span id="sub-po-last-action" class="slot-filename">Chưa nạp Sổ Tồn PO gốc</span>
+            </button>
+            <div class="slot-actions">
+              <button type="button" id="btn-po-init" class="btn-slot btn-slot-primary">Tải file lên (Sổ gốc)</button>
+              <button type="button" id="btn-po-append" class="btn-slot">+ Cộng dồn PO mới</button>
+              <button type="button" id="btn-po-reconcile" class="btn-slot">Đối chiếu tồn khách</button>
+            </div>
+          </div>
+
+          <!-- File 2: Warehouse Packing -->
+          <div class="upload-slot slot-card" id="slot-warehouse">
+            <input
+              type="file"
+              id="file-warehouse"
+              name="warehouse"
+              accept=".xlsm,.xlsx"
+              class="visually-hidden"
+              aria-label="Chọn File 2 Chi tiết đóng gói xuất hàng của Kho"
+              required
+            >
+            <button type="button" id="btn-inspect-warehouse" class="slot-inspect-body" aria-describedby="hint-warehouse">
+              <span class="slot-top-row">
+                <span class="slot-step">File 2 · Bắt buộc mỗi ngày</span>
+                <span class="slot-open-tag">Bấm xem chi tiết ↗</span>
+              </span>
+              <span class="slot-title">Chi tiết đóng gói xuất hàng của Kho</span>
+              <span id="hint-warehouse" class="slot-hint">
+                File <code>tpv DD.MM.xlsm</code> (sheet <code>chi tiết</code>). Bấm vào ô để xem chi tiết Pallet, thùng &amp; số Lot.
+              </span>
+              <span class="slot-filename" id="name-warehouse">Chưa chọn file</span>
+            </button>
+            <div class="slot-actions">
+              <button type="button" id="btn-upload-warehouse" class="btn-slot btn-slot-primary">Tải file lên</button>
+              <button type="button" id="btn-view-warehouse-sm" class="btn-slot">Xem chi tiết</button>
+            </div>
+            <div id="meta-warehouse" class="slot-meta" hidden></div>
+          </div>
+
+          <!-- File 3: Schedule / Hang Xuat -->
+          <div class="upload-slot slot-card slot-card-optional" id="slot-schedule">
+            <input
+              type="file"
+              id="file-schedule"
+              name="schedule"
+              accept=".xlsx,.xlsm"
+              class="visually-hidden"
+              aria-label="Chọn File 3 Lịch giao KH hoặc File hàng xuất ngày"
+            >
+            <button type="button" id="btn-inspect-schedule" class="slot-inspect-body" aria-describedby="hint-schedule">
+              <span class="slot-top-row">
+                <span class="slot-step">File 3 · Khuyến nghị đối chiếu</span>
+                <span class="slot-open-tag">Bấm xem chi tiết ↗</span>
+              </span>
+              <span class="slot-title">Lịch giao KH hoặc File hàng xuất ngày</span>
+              <span id="hint-schedule" class="slot-hint">
+                Nhận <code>PIONEER TPV ... KH.xlsx</code> hoặc <code>hàng xuất DD.Dec.xlsx</code>. Bấm vào ô để xem bảng số lượng.
+              </span>
+              <span class="slot-filename" id="name-schedule">Chưa chọn file (tùy chọn)</span>
+            </button>
+            <div class="slot-actions">
+              <button type="button" id="btn-upload-schedule" class="btn-slot btn-slot-primary">Tải file lên</button>
+              <button type="button" id="btn-view-schedule-sm" class="btn-slot">Xem chi tiết</button>
+              <button type="button" id="btn-clear-schedule" class="btn-slot btn-slot-ghost" hidden>Bỏ chọn</button>
+            </div>
+            <div id="schedule-dates-bar" class="date-pills-bar" hidden>
+              <span class="date-pills-label">Ngày có trong Lịch giao (bấm để chọn nhanh):</span>
+              <div id="schedule-date-pills" class="date-pills"></div>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="fieldset-clean dates-fieldset">
+          <legend class="fieldset-legend">Thông tin ngày mở tờ khai</legend>
+          <div class="dates-row">
+            <div class="field">
+              <label for="input-delivery-date">Ngày xuất / giao hàng <span class="req" aria-hidden="true">*</span></label>
+              <input
+                type="date"
+                id="input-delivery-date"
+                name="delivery_date"
+                aria-describedby="help-delivery-date"
+                required
+              >
+              <span id="help-delivery-date" class="field-help">Định danh số Invoice <code>TPV-VM&lt;YYMMDD&gt;</code> &amp; cột ngày trừ PO.</span>
+            </div>
+
+            <div class="field">
+              <label for="input-doc-date">Ngày ghi trên chứng từ <span class="req" aria-hidden="true">*</span></label>
+              <input
+                type="date"
+                id="input-doc-date"
+                name="doc_date"
+                aria-describedby="help-doc-date"
+                required
+              >
+              <span id="help-doc-date" class="field-help">In mục <code>Date</code> trên Invoice, Packing List &amp; Hợp đồng.</span>
+            </div>
+          </div>
+        </fieldset>
+
+        <details class="advanced-box">
+          <summary>Tùy chọn nâng cao: Dùng riêng file Tổng hợp mẫu cho phiên này</summary>
+          <div class="advanced-inner">
+            <label for="file-tong-hop" class="field-label-sm">Ghi đè tạm thời file <code>Tổng hợp chi tiết xuất hàng (.xlsx)</code>:</label>
+            <input type="file" id="file-tong-hop" name="tong_hop" accept=".xlsx" class="input-file-native">
+            <p class="field-help">Mặc định ứng dụng đã tích hợp sẵn bảng giá, trọng lượng đơn vị và con dấu Yokewin chuẩn.</p>
+          </div>
+        </details>
+
+        <div class="action-buttons">
+          <button type="submit" id="btn-preview" class="btn btn-secondary btn-block">
+            Kiểm tra &amp; Xem trước số liệu
+          </button>
+          <button type="button" id="btn-generate" class="btn btn-primary btn-block">
+            Tạo bộ chứng từ &amp; Trừ tồn PO
+          </button>
+        </div>
+      </form>
+
+        <div id="status-box" class="status-box" role="status" aria-live="polite" hidden>
+          <div class="status-row">
+            <span id="status-text">Đang xử lý...</span>
+          </div>
+          <progress id="work-progress" aria-label="Tiến độ xử lý chứng từ"></progress>
+        </div>
+      </div>
+
+      <div id="task-panel-list-ct" class="task-panel" hidden>
+        <div class="section-head">
+          <h2 id="list-ct-heading">2. List chứng từ &amp; BBGN (Khi có xe)</h2>
+          <span class="pill pill-info">Bước có xe</span>
+        </div>
+
+        <form
+          id="list-ct-form"
+          action="/api/list-chung-tu/generate"
+          method="POST"
+          enctype="multipart/form-data"
+          aria-labelledby="list-ct-heading"
+          novalidate
+        >
+          <fieldset class="fieldset-clean">
+            <legend class="fieldset-legend">Chọn nguồn file Excel cần điền số xe</legend>
+            <div class="source-mode-group">
+              <label class="source-mode-pill is-active" for="radio-lct-job">
+                <input type="radio" id="radio-lct-job" name="list_ct_source_mode" value="job" checked>
+                <span>Chọn lô tờ khai đã tạo trên App</span>
+              </label>
+              <label class="source-mode-pill" for="radio-lct-upload">
+                <input type="radio" id="radio-lct-upload" name="list_ct_source_mode" value="upload">
+                <span>Tải file Excel từ máy lên</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div id="lct-source-job-wrap" class="lct-source-box">
+            <div class="field">
+              <label for="select-list-ct-job">Lô tờ khai cần xuất <span class="req" aria-hidden="true">*</span></label>
+              <select id="select-list-ct-job" name="job_id" aria-describedby="help-list-ct-job" required>
+                <option value="">Đang tải danh sách lô...</option>
+              </select>
+              <span id="help-list-ct-job" class="field-help">
+                Dùng file <code>Tổng hợp chi tiết xuất hàng</code> trong lô đã tạo và tự động cập nhật gói <code>.ZIP</code>.
+              </span>
+            </div>
+            <div id="lct-job-truck-note" class="lct-inline-note" hidden></div>
+            <p id="lct-no-jobs-hint" class="lct-inline-hint" hidden>
+              Chưa có lô tờ khai nào trên App — hãy chọn "Tải file Excel từ máy lên".
+            </p>
+          </div>
+
+          <div id="lct-source-upload-wrap" class="lct-source-box" hidden>
+            <div class="field">
+              <label for="file-list-ct-source">File Excel nguồn (<code>.xlsx</code> / <code>.xlsm</code>) <span class="req" aria-hidden="true">*</span></label>
+              <input
+                type="file"
+                id="file-list-ct-source"
+                name="file"
+                accept=".xlsx,.xlsm"
+                class="input-file-native lct-file-input"
+                aria-describedby="help-list-ct-file"
+              >
+              <span id="help-list-ct-file" class="field-help">
+                Nhận file <code>Tổng hợp chi tiết xuất hàng (.xlsx)</code> hoặc <code>List chứng từ &amp; BBGN (.xlsx)</code> cần sửa số xe.
+              </span>
+              <span id="name-list-ct-source" class="slot-filename" hidden></span>
+            </div>
+          </div>
+
+          <fieldset class="fieldset-clean lct-truck-fieldset">
+            <legend class="fieldset-legend">Thông tin xe &amp; lái xe</legend>
+            <div class="field">
+              <label for="input-truck-info">Biển số xe &amp; lái xe <span class="req" aria-hidden="true">*</span></label>
+              <input
+                type="text"
+                id="input-truck-info"
+                name="truck_info"
+                placeholder="VD: 99F-00966     Mr Huy"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                enterkeyhint="done"
+                aria-describedby="help-truck-info"
+                required
+              >
+              <p id="help-truck-info" class="field-help">
+                Dán nguyên chuỗi biển số &amp; tên lái xe. Ứng dụng tự xóa <code>Invoice</code> / <code>Packing list</code> / <code>SALES CONTRACT</code>, điền số xe vào <code>Chi tiết (Cột I)</code>, <code>TPV phôi in (C2)</code> và <code>bbgn (E3/E40)</code>, sắp xếp mã A→Z, đóng khung theo nhóm và gạch chéo dòng trống trên <code>TPV phôi in</code>.
+              </p>
+            </div>
+          </fieldset>
+
+          <button type="submit" id="btn-generate-list-ct" class="btn btn-primary btn-block">
+            Xuất file List chứng từ &amp; BBGN
+          </button>
+        </form>
+
+        <div id="list-ct-status-box" class="status-box" role="status" aria-live="polite" hidden>
+          <div class="status-row">
+            <span id="list-ct-status-text">Đang xuất file List chứng từ &amp; BBGN...</span>
+          </div>
+          <progress id="list-ct-progress" aria-label="Tiến độ xuất List chứng từ và BBGN"></progress>
+        </div>
+
+        <div id="list-ct-error-box" class="feedback-banner is-error lct-feedback" role="alert" hidden></div>
+
+        <div id="list-ct-result-box" class="lct-result-card" role="status" aria-live="polite" hidden>
+          <div>
+            <span class="pill pill-success">Đã xuất xong List chứng từ &amp; BBGN</span>
+            <div id="lct-result-filename" class="lct-result-name"></div>
+            <div id="lct-result-meta" class="muted-line"></div>
+          </div>
+          <div class="lct-result-actions">
+            <a id="link-lct-download" href="#" class="btn btn-primary btn-block" download>Tải xuống file (.xlsx)</a>
+            <a id="link-lct-zip" href="#" class="btn btn-secondary btn-block" download hidden>Tải lại gói .ZIP đã cập nhật</a>
+            <button type="button" id="btn-lct-open-folder" class="btn btn-secondary btn-block" hidden>Mở thư mục chứa file</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right / Main Workspace Column: Diagnostics, Downloads, KPIs, and Tables -->
+    <section class="workspace-panel" aria-labelledby="workspace-heading">
+      <h2 id="workspace-heading" class="visually-hidden">Kết quả đối chiếu và tải bộ chứng từ</h2>
+
+      <!-- Error Diagnostic Banner -->
+      <div id="error-panel" class="card alert-card" role="alert" hidden>
+        <div class="alert-header">
+          <strong id="error-title">Phát hiện sai lệch cần kiểm tra</strong>
+          <span id="error-code-badge" class="pill pill-danger">LỖI</span>
+        </div>
+        <p id="error-message" class="alert-msg"></p>
+        <div id="error-details"></div>
+      </div>
+
+      <!-- Empty Welcome State -->
+      <div id="empty-state" class="card empty-state">
+        <div class="empty-grid">
+          <div>
+            <h3>Quy trình làm chứng từ với Sổ Cái Tồn PO lưu tự động</h3>
+            <ol class="steps-guide">
+              <li>
+                <strong>Khởi tạo Sổ Tồn PO 1 lần ở File 1:</strong> Tải bảng tồn PO tính đến hôm qua lên. Từ các lần mở tờ khai sau, ứng dụng tự nhớ số tồn đã trừ lùi; có thể <strong>sửa tay tồn PO</strong> khi mở tờ khai sớm, <strong>đối chiếu bảng tồn khách gửi</strong> hàng tuần và <strong>cộng dồn file PO mới</strong> nối tiếp FIFO.
+              </li>
+              <li>
+                <strong>Tải File 2 (Kho đóng gói) &amp; File 3 (Lịch giao):</strong> Bấm trực tiếp vào thân các ô File 1, 2, 3 bất cứ lúc nào để mở bảng xem chi tiết nội dung từng file.
+              </li>
+              <li>
+                <strong>Tạo &amp; Tải trọn bộ kết quả (.ZIP):</strong> Gồm bản <code>PDF đã đóng dấu tròn Yokewin</code>, <code>XNK.xlsx</code>, <code>KHÁCH HÀNG.xlsx</code>, <code>Tổng hợp.xlsx</code>, <code>List chứng từ &amp; BBGN.xlsx</code>, <code>Hàng xuất.xlsx</code> và bản sao <code>Sổ tồn PO vừa trừ lùi</code>.
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+
+      <!-- Generated Download Center -->
+      <div id="download-panel" class="card download-card" hidden>
+        <div class="download-head">
+          <div>
+            <span class="pill pill-success">Đã tạo xong chứng từ &amp; cập nhật Sổ Tồn PO</span>
+            <h3 id="download-title">Bộ chứng từ TPV-VM</h3>
+            <p id="download-subtitle" class="muted-line"></p>
+          </div>
+          <div class="download-cta-group">
+            <button type="button" id="btn-goto-list-ct-current" class="btn btn-secondary">Điền số xe · Xuất List CT</button>
+            <button type="button" id="btn-open-job-folder" class="btn btn-secondary">Mở thư mục chứa file</button>
+            <button type="button" id="btn-toggle-pdf" class="btn btn-secondary">Xem trực tiếp PDF đóng dấu</button>
+            <a id="link-download-zip" href="#" class="btn btn-primary">Tải trọn bộ 7 file (.ZIP)</a>
+          </div>
+        </div>
+
+        <div id="pdf-viewer-wrap" class="pdf-viewer-wrap" hidden>
+          <iframe id="pdf-iframe" title="Xem trước bản PDF chứng từ đã đóng dấu Yokewin"></iframe>
+        </div>
+
+        <div id="download-files-grid" class="files-grid"></div>
+      </div>
+
+      <!-- KPI Summary Strip -->
+      <div id="summary-panel" class="card summary-card" hidden>
+        <div class="summary-top">
+          <div>
+            <span id="summary-mode-badge" class="pill pill-info">Chế độ tờ khai</span>
+            <h3 id="summary-invoice-heading" class="summary-title">TPV-VM</h3>
+          </div>
+          <div id="summary-sets-breakdown" class="sets-breakdown"></div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-box">
+            <span class="kpi-label">Tổng số lượng</span>
+            <strong id="kpi-pcs" class="kpi-val num">0</strong>
+            <span id="kpi-parts" class="kpi-sub">0 mã hàng</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Đóng gói vật lý</span>
+            <strong id="kpi-pallets" class="kpi-val num">0 Pallet</strong>
+            <span id="kpi-ctns" class="kpi-sub num">0 thùng</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Trọng lượng (N.W / G.W)</span>
+            <strong id="kpi-gw" class="kpi-val num">0.00 kg</strong>
+            <span id="kpi-nw" class="kpi-sub num">N.W: 0.00 kg</span>
+          </div>
+          <div class="kpi-box kpi-highlight">
+            <span class="kpi-label">Tổng trị giá Invoice</span>
+            <strong id="kpi-usd" class="kpi-val num">0.00 USD</strong>
+            <span id="kpi-polines" class="kpi-sub num">0 dòng PO FIFO</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tabbed Detail Tables -->
+      <div class="card tabs-card">
+        <div class="tablist-scroller">
+          <div class="tablist" role="tablist" aria-label="Chi tiết dữ liệu chứng từ">
+            <button type="button" role="tab" id="tab-parts" aria-selected="true" data-panel="panel-parts">
+              Đối chiếu Mã hàng (<span id="count-parts">0</span>)
+            </button>
+            <button type="button" role="tab" id="tab-po" aria-selected="false" tabindex="-1" data-panel="panel-po">
+              Cắt PO theo FIFO (<span id="count-po">0</span>)
+            </button>
+            <button type="button" role="tab" id="tab-packing" aria-selected="false" tabindex="-1" data-panel="panel-packing">
+              Packing List &amp; Lô (<span id="count-packing">0</span>)
+            </button>
+            <button type="button" role="tab" id="tab-history" aria-selected="false" tabindex="-1" data-panel="panel-history">
+              Lịch sử lô đã tạo (<span id="count-history">0</span>)
+            </button>
+          </div>
+        </div>
+
+        <div class="tabpanels-stack">
+          <div role="tabpanel" id="panel-parts" aria-labelledby="tab-parts" tabindex="0">
+            <div class="panel-inner">
+              <div tabindex="0" role="region" aria-labelledby="cap-parts" class="table-wrapper">
+                <table>
+                  <caption id="cap-parts" class="visually-hidden">Bảng đối chiếu số lượng lịch giao và thực đóng kho theo từng mã hàng</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Mã hàng (Part No)</th>
+                      <th scope="col">Tên hàng</th>
+                      <th scope="col" class="num">Lịch giao (pcs)</th>
+                      <th scope="col" class="num">Kho đóng (pcs)</th>
+                      <th scope="col" class="num">Chênh lệch</th>
+                      <th scope="col" class="num">Số thùng</th>
+                      <th scope="col" class="num">N.W (kg)</th>
+                      <th scope="col" class="num">Đơn giá (USD)</th>
+                      <th scope="col" class="num">Tạm tính (USD)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-parts">
+                    <tr><td colspan="9" class="empty-cell">Nạp Sổ Tồn PO (File 1), tải File 2 của Kho và bấm "Kiểm tra &amp; Xem trước số liệu".</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-po" aria-labelledby="tab-po" hidden="until-found">
+            <div class="panel-inner">
+              <div tabindex="0" role="region" aria-labelledby="cap-po" class="table-wrapper">
+                <table>
+                  <caption id="cap-po" class="visually-hidden">Bảng chi tiết cắt số dư PO theo thứ tự FIFO</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Bộ tờ khai</th>
+                      <th scope="col">PO Number</th>
+                      <th scope="col">Mã hàng</th>
+                      <th scope="col">Tên hàng</th>
+                      <th scope="col" class="num">Tồn đầu (pcs)</th>
+                      <th scope="col" class="num">SL cắt PO (pcs)</th>
+                      <th scope="col" class="num">Tồn còn lại</th>
+                      <th scope="col" class="num">Đơn giá (USD)</th>
+                      <th scope="col" class="num">Thành tiền (USD)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-po">
+                    <tr><td colspan="9" class="empty-cell">Chưa có dữ liệu phân bổ PO.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-packing" aria-labelledby="tab-packing" hidden="until-found">
+            <div class="panel-inner">
+              <div tabindex="0" role="region" aria-labelledby="cap-packing" class="table-wrapper">
+                <table>
+                  <caption id="cap-packing" class="visually-hidden">Bảng chi tiết đóng gói theo Pallet và số Lot</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Pallet</th>
+                      <th scope="col">Nhóm Lô</th>
+                      <th scope="col">Mã hàng</th>
+                      <th scope="col">Lot Number</th>
+                      <th scope="col" class="num">Thùng</th>
+                      <th scope="col" class="num">SL (pcs)</th>
+                      <th scope="col" class="num">N.W (kg)</th>
+                      <th scope="col" class="num">G.W (kg)</th>
+                      <th scope="col">Quy cách đóng (Remark)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-packing">
+                    <tr><td colspan="9" class="empty-cell">Chưa có dữ liệu đóng gói.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-history" aria-labelledby="tab-history" hidden="until-found">
+            <div class="panel-inner">
+              <div id="history-list" class="history-list">
+                <p class="empty-cell">Chưa có bộ chứng từ nào được tạo trong ứng dụng.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Hidden standalone file inputs for File 1 PO Ledger actions (outside #generator-form) -->
+  <input type="file" id="input-po-init-file" accept=".xlsx,.xlsm" class="visually-hidden" aria-label="Chọn file Sổ tồn PO gốc để nạp vào ứng dụng">
+  <input type="file" id="input-po-append-file" accept=".xlsx,.xlsm" class="visually-hidden" aria-label="Chọn file PO mới tinh để cộng dồn nối tiếp FIFO">
+
+  <!-- Modal 1: File 1 — Master PO Ledger Detail, Manual Edit, Reconcile & Append -->
+  <dialog id="po-ledger-dialog" class="dialog-wide" closedby="any" aria-labelledby="po-ledger-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div>
+          <h1 id="po-ledger-dialog-title" class="dialog-title">File 1 — Sổ Cái Tồn PO Trừ Lùi (FIFO)</h1>
+          <p id="po-dialog-sub" class="dialog-sub">Lưu trữ tồn PO qua các ngày, sửa tay khi mở tờ khai sớm, đối chiếu tồn khách gửi và cộng dồn PO mới.</p>
+        </div>
+        <form method="dialog">
+          <button value="close" class="btn btn-secondary" autofocus>Đóng</button>
+        </form>
+      </div>
+
+      <div class="dialog-body">
+        <div class="modal-toolbar">
+          <div class="modal-toolbar-group">
+            <button type="button" id="btn-modal-po-init" class="btn btn-secondary">Tải file lên (Sổ gốc)</button>
+            <button type="button" id="btn-modal-po-append" class="btn btn-primary">+ Cộng dồn PO mới</button>
+            <button type="button" id="btn-modal-toggle-reconcile" class="btn btn-secondary">Đối chiếu tồn khách gửi</button>
+            <button type="button" id="btn-modal-toggle-add-po" class="btn btn-secondary">+ Thêm dòng PO thủ công</button>
+          </div>
+          <div class="modal-toolbar-group">
+            <button type="button" id="btn-modal-po-undo" class="btn btn-secondary" disabled>Hoàn tác lần vừa sửa/trừ</button>
+            <a id="link-po-export" href="/api/po-ledger/export" class="btn btn-secondary">Xuất Excel Sổ PO</a>
+          </div>
+        </div>
+
+        <div id="po-action-feedback" class="feedback-banner" role="status" aria-live="polite" hidden></div>
+
+        <!-- Sub-panel: Reconcile Weekly Customer PO Balance (Read-only Verification) -->
+        <section id="panel-po-reconcile" class="subpanel" aria-labelledby="reconcile-heading" hidden>
+          <div class="subpanel-head">
+            <div>
+              <h2 id="reconcile-heading" class="subpanel-title">Kiểm tra đối chiếu Bảng tồn PO khách gửi hàng tuần</h2>
+              <p class="field-help">Chế độ kiểm tra độc lập (không tự động ghi đè sổ của bạn). Hệ thống tự cộng hoàn lại các lô tờ khai đã mở có Ngày giao sau ngày khách chốt để đối chiếu chính xác.</p>
+            </div>
+            <button type="button" id="btn-close-reconcile" class="btn-text">Thu gọn</button>
+          </div>
+          <form id="form-po-reconcile" action="/api/po-ledger/reconcile" method="POST" enctype="multipart/form-data">
+            <div class="reconcile-form-grid">
+              <div class="field">
+                <label for="input-reconcile-file">Bảng PO Balance khách gửi (.xlsx) <span class="req" aria-hidden="true">*</span></label>
+                <input type="file" id="input-reconcile-file" name="file" accept=".xlsx,.xlsm" class="input-file-native" required>
+              </div>
+              <div class="field">
+                <label for="input-reconcile-cutoff">Tính đến hết ngày khách chốt <span class="req" aria-hidden="true">*</span></label>
+                <input type="date" id="input-reconcile-cutoff" name="cutoff_date" required>
+              </div>
+              <div class="field field-end">
+                <button type="submit" id="btn-run-reconcile" class="btn btn-primary">Kiểm tra độ chính xác</button>
+              </div>
+            </div>
+          </form>
+
+          <div id="reconcile-results-box" class="reconcile-results" hidden>
+            <div id="reconcile-summary-bar" class="reconcile-summary-bar"></div>
+            <div class="filter-pills-row" id="reconcile-filter-pills">
+              <button type="button" class="date-pill-btn is-active" data-rec-filter="ISSUE">Chỉ dòng lệch / cần chú ý</button>
+              <button type="button" class="date-pill-btn" data-rec-filter="ALL">Tất cả dòng PO</button>
+              <button type="button" class="date-pill-btn" data-rec-filter="MISMATCH">Lệch số tồn</button>
+              <button type="button" class="date-pill-btn" data-rec-filter="ONLY_IN_CUSTOMER">Có ở khách, thiếu ở App</button>
+              <button type="button" class="date-pill-btn" data-rec-filter="ONLY_IN_APP">PO mới trên App</button>
+              <button type="button" class="date-pill-btn" data-rec-filter="MATCH">Khớp 100%</button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="cap-reconcile" class="table-wrapper dialog-table-sm">
+              <table>
+                <caption id="cap-reconcile" class="visually-hidden">Kết quả đối chiếu tồn PO giữa khách hàng và ứng dụng</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Kết quả</th>
+                    <th scope="col">PO Number</th>
+                    <th scope="col">Mã hàng</th>
+                    <th scope="col" class="num">Tồn khách chốt</th>
+                    <th scope="col" class="num">Tồn App tại ngày chốt</th>
+                    <th scope="col" class="num">Đã mở TK sau ngày chốt</th>
+                    <th scope="col" class="num">Tồn App hiện tại</th>
+                    <th scope="col" class="num">Chênh lệch</th>
+                    <th scope="col">Ghi chú sửa tay</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-reconcile"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sub-panel: Manual Add PO Row -->
+        <section id="panel-po-manual-add" class="subpanel" aria-labelledby="manual-add-heading" hidden>
+          <div class="subpanel-head">
+            <div>
+              <h2 id="manual-add-heading" class="subpanel-title">Thêm nhanh dòng PO thủ công vào cuối hàng đợi FIFO</h2>
+              <p class="field-help">Dùng khi cần thêm 1 dòng PO mới báo gấp. Nếu muốn tăng/giảm tồn của PO cũ đang có sẵn để mở tờ khai sớm, bấm nút <strong>Sửa tồn</strong> ngay trên dòng PO bên dưới.</p>
+            </div>
+            <button type="button" id="btn-close-manual-add" class="btn-text">Thu gọn</button>
+          </div>
+          <form id="form-po-manual-add" action="/api/po-ledger/manual-add" method="POST">
+            <div class="manual-add-grid">
+              <div class="field">
+                <label for="add-po-num">Số PO (PO Number) <span class="req" aria-hidden="true">*</span></label>
+                <input type="text" id="add-po-num" name="po_num" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+              </div>
+              <div class="field">
+                <label for="add-po-item">Mã hàng (Part No) <span class="req" aria-hidden="true">*</span></label>
+                <input type="text" id="add-po-item" name="item" list="catalog-parts-datalist" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+              </div>
+              <div class="field">
+                <label for="add-po-bal">Số lượng tồn (pcs) <span class="req" aria-hidden="true">*</span></label>
+                <input type="text" id="add-po-bal" name="balance_pcs" inputmode="numeric" required>
+              </div>
+              <div class="field">
+                <label for="add-po-reqd">Hạn giao (tùy chọn)</label>
+                <input type="date" id="add-po-reqd" name="reqd_date">
+              </div>
+              <div class="field">
+                <label for="add-po-note">Ghi chú</label>
+                <input type="text" id="add-po-note" name="note" placeholder="VD: Thêm tay mở tờ khai sớm">
+              </div>
+              <div class="field field-end">
+                <button type="submit" class="btn btn-primary">Lưu dòng PO</button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- PO Ledger KPIs -->
+        <div class="kpi-grid">
+          <div class="kpi-box">
+            <span class="kpi-label">Số dòng PO còn mở</span>
+            <strong id="po-kpi-open" class="kpi-val num">0</strong>
+            <span id="po-kpi-total-rows" class="kpi-sub">trên 0 tổng PO lưu trữ</span>
+          </div>
+          <div class="kpi-box kpi-highlight">
+            <span class="kpi-label">Tổng tồn PO khả dụng</span>
+            <strong id="po-kpi-pcs" class="kpi-val num">0 pcs</strong>
+            <span id="po-kpi-parts" class="kpi-sub">0 mã hàng</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Các ngày giao đã trừ</span>
+            <strong id="po-kpi-dates-count" class="kpi-val num">0 ngày</strong>
+            <span id="po-kpi-latest-date" class="kpi-sub">Chưa trừ ngày nào</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Dòng đã sửa tay tồn</span>
+            <strong id="po-kpi-manual" class="kpi-val num">0 dòng</strong>
+            <span id="po-kpi-source" class="kpi-sub">Chưa nạp file</span>
+          </div>
+        </div>
+
+        <!-- Search & View Mode Controls -->
+        <search class="inspector-filter-bar">
+          <div class="field inspector-search-field">
+            <label for="po-search-input">Tìm nhanh theo Mã hàng hoặc Số PO:</label>
+            <input type="search" id="po-search-input" name="q" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Nhập VD: TYF2059, JKYC2003, 186730901...">
+          </div>
+          <div class="filter-pills-row" id="po-view-pills" role="group" aria-label="Chế độ lọc bảng tồn PO">
+            <button type="button" class="date-pill-btn is-active" data-po-view="open">PO đang còn tồn (&gt; 0)</button>
+            <button type="button" class="date-pill-btn" data-po-view="all">Tất cả PO (kể cả đã hết = 0)</button>
+            <button type="button" class="date-pill-btn" data-po-view="manual">Đã sửa tay</button>
+            <button type="button" class="date-pill-btn" data-po-view="by_part">Tổng hợp theo Mã hàng</button>
+          </div>
+        </search>
+
+        <div tabindex="0" role="region" aria-labelledby="cap-po-ledger" class="table-wrapper dialog-table-lg">
+          <table>
+            <caption id="cap-po-ledger" class="visually-hidden">Bảng chi tiết Sổ Cái Tồn PO trừ lùi FIFO</caption>
+            <thead id="thead-po-ledger"></thead>
+            <tbody id="tbody-po-ledger"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal 2: File 2 — Warehouse Packing Detail Viewer -->
+  <dialog id="warehouse-dialog" class="dialog-wide" closedby="any" aria-labelledby="warehouse-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div>
+          <h1 id="warehouse-dialog-title" class="dialog-title">File 2 — Chi Tiết Đóng Gói Xuất Hàng Của Kho</h1>
+          <p id="wh-dialog-sub" class="dialog-sub">Kiểm tra từng Pallet, mã hàng, số Lot và quy cách thùng chẵn / thùng lẻ từ sheet chi tiết.</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" id="btn-modal-upload-wh" class="btn btn-primary">Tải file Kho lên</button>
+          <form method="dialog">
+            <button value="close" class="btn btn-secondary" autofocus>Đóng</button>
+          </form>
+        </div>
+      </div>
+      <div class="dialog-body">
+        <div id="wh-kpi-strip" class="kpi-grid" hidden>
+          <div class="kpi-box">
+            <span class="kpi-label">Ngày xuất nhận diện</span>
+            <strong id="wh-kpi-date" class="kpi-val">—</strong>
+            <span id="wh-kpi-file" class="kpi-sub">—</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Tổng số Pallet</span>
+            <strong id="wh-kpi-pallets" class="kpi-val num">0</strong>
+            <span id="wh-kpi-rows" class="kpi-sub">0 dòng đóng gói</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Tổng số thùng</span>
+            <strong id="wh-kpi-boxes" class="kpi-val num">0 thùng</strong>
+            <span id="wh-kpi-lots" class="kpi-sub">Nhóm Lô: —</span>
+          </div>
+          <div class="kpi-box kpi-highlight">
+            <span class="kpi-label">Tổng số lượng thực đóng</span>
+            <strong id="wh-kpi-pcs" class="kpi-val num">0 pcs</strong>
+            <span class="kpi-sub">Sheet: chi tiết</span>
+          </div>
+        </div>
+
+        <search class="inspector-filter-bar">
+          <div class="field inspector-search-field">
+            <label for="wh-search-input">Lọc theo Mã hàng, Số Lot hoặc Số Pallet:</label>
+            <input type="search" id="wh-search-input" name="q" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Nhập VD: TYF7463, V2612, Pallet 5...">
+          </div>
+        </search>
+
+        <div tabindex="0" role="region" aria-labelledby="cap-wh-detail" class="table-wrapper dialog-table-lg">
+          <table>
+            <caption id="cap-wh-detail" class="visually-hidden">Bảng chi tiết các dòng đóng gói từ file Kho</caption>
+            <thead>
+              <tr>
+                <th scope="col">STT</th>
+                <th scope="col">Pallet</th>
+                <th scope="col">Mã hàng (Part No)</th>
+                <th scope="col">Số Lot</th>
+                <th scope="col">Nhóm Lô</th>
+                <th scope="col" class="num">Thùng chẵn</th>
+                <th scope="col" class="num">PCS/Thùng</th>
+                <th scope="col" class="num">SL Lẻ (pcs)</th>
+                <th scope="col" class="num">Tổng thùng</th>
+                <th scope="col" class="num">Tổng SL (pcs)</th>
+                <th scope="col">Phân loại kiện</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-wh-detail">
+              <tr><td colspan="11" class="empty-cell">Chưa tải File 2 (Chi tiết Kho). Bấm nút "Tải file Kho lên" để chọn file.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal 3: File 3 — Schedule / Hang Xuat Detail Viewer -->
+  <dialog id="schedule-dialog" class="dialog-wide" closedby="any" aria-labelledby="schedule-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div>
+          <h1 id="schedule-dialog-title" class="dialog-title">File 3 — Chi Tiết Lịch Giao KH / Hàng Xuất Ngày</h1>
+          <p id="sc-dialog-sub" class="dialog-sub">Xem số lượng kế hoạch giao hàng theo từng ngày hoặc bảng hàng xuất ngày.</p>
+        </div>
+        <div class="dialog-head-actions">
+          <button type="button" id="btn-modal-upload-sc" class="btn btn-primary">Tải file Lịch giao lên</button>
+          <form method="dialog">
+            <button value="close" class="btn btn-secondary" autofocus>Đóng</button>
+          </form>
+        </div>
+      </div>
+      <div class="dialog-body">
+        <div id="sc-kpi-strip" class="kpi-grid" hidden>
+          <div class="kpi-box">
+            <span class="kpi-label">Loại file nhận diện</span>
+            <strong id="sc-kpi-type" class="kpi-val">—</strong>
+            <span id="sc-kpi-file" class="kpi-sub">—</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Số mã hàng</span>
+            <strong id="sc-kpi-parts" class="kpi-val num">0 mã</strong>
+            <span id="sc-kpi-dates" class="kpi-sub">—</span>
+          </div>
+          <div class="kpi-box kpi-highlight">
+            <span class="kpi-label">SL ngày giao đang chọn</span>
+            <strong id="sc-kpi-selected-pcs" class="kpi-val num">0 pcs</strong>
+            <span id="sc-kpi-selected-date" class="kpi-sub">Ngày giao: —</span>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Tổng cộng cả file</span>
+            <strong id="sc-kpi-total-pcs" class="kpi-val num">0 pcs</strong>
+            <span class="kpi-sub">Tất cả cột ngày</span>
+          </div>
+        </div>
+
+        <search class="inspector-filter-bar">
+          <div class="field inspector-search-field">
+            <label for="sc-search-input">Tìm nhanh mã hàng trong Lịch giao:</label>
+            <input type="search" id="sc-search-input" name="q" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Nhập mã hàng cần tra...">
+          </div>
+          <div class="checkbox-inline" id="sc-active-filter-wrap" hidden>
+            <input type="checkbox" id="sc-only-active-date" name="only_active">
+            <label for="sc-only-active-date">Chỉ hiện các mã có SL giao (&gt; 0) trong ngày đang chọn</label>
+          </div>
+        </search>
+
+        <div tabindex="0" role="region" aria-labelledby="cap-sc-detail" class="table-wrapper dialog-table-lg">
+          <table>
+            <caption id="cap-sc-detail" class="visually-hidden">Bảng chi tiết số lượng lịch giao theo mã hàng và ngày</caption>
+            <thead id="thead-sc-detail"></thead>
+            <tbody id="tbody-sc-detail">
+              <tr><td class="empty-cell">Chưa tải File 3 (Lịch giao / Hàng xuất). Bấm nút "Tải file Lịch giao lên" để chọn file.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal 4: Master Catalog Manager -->
+  <dialog id="catalog-dialog" closedby="any" aria-labelledby="catalog-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div>
+          <h1 id="catalog-dialog-title" class="dialog-title">Danh mục Mã hàng, Trọng lượng &amp; Đơn giá chuẩn</h1>
+          <p class="dialog-sub">Dữ liệu gốc dùng để tính Net Weight, đơn giá USD và số PCS/Thùng chuẩn khi tạo chứng từ.</p>
+        </div>
+        <form method="dialog">
+          <button value="close" class="btn btn-secondary" autofocus>Đóng</button>
+        </form>
+      </div>
+
+      <div class="dialog-body">
+        <div class="catalog-tools-grid">
+          <form id="form-catalog-item" class="catalog-form" action="/api/catalog/item" method="POST">
+            <fieldset class="fieldset-clean">
+              <legend class="fieldset-legend">Thêm mới hoặc cập nhật 1 mã hàng</legend>
+              <div class="cat-form-row">
+                <div class="field">
+                  <label for="cat-part-no">Mã hàng (Part No) <span class="req" aria-hidden="true">*</span></label>
+                  <input type="text" id="cat-part-no" name="part_no" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+                </div>
+                <div class="field">
+                  <label for="cat-part-name">Tên hàng (Part Name) <span class="req" aria-hidden="true">*</span></label>
+                  <input type="text" id="cat-part-name" name="part_name" required>
+                </div>
+                <div class="field">
+                  <label for="cat-spec">Kích thước (Spec mm)</label>
+                  <input type="text" id="cat-spec" name="spec" autocorrect="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="cat-weight">TL đơn (g/pcs) <span class="req" aria-hidden="true">*</span></label>
+                  <input type="text" id="cat-weight" name="unit_weight_g" inputmode="decimal" required>
+                </div>
+                <div class="field">
+                  <label for="cat-price">Đơn giá (USD/pcs) <span class="req" aria-hidden="true">*</span></label>
+                  <input type="text" id="cat-price" name="unit_price_usd" inputmode="decimal" required>
+                </div>
+                <div class="field">
+                  <label for="cat-ctn">PCS/Thùng <span class="req" aria-hidden="true">*</span></label>
+                  <input type="text" id="cat-ctn" name="std_pcs_per_ctn" inputmode="numeric" required>
+                </div>
+              </div>
+              <div class="cat-actions-row">
+                <button type="submit" class="btn btn-primary">Lưu mã hàng vào Danh mục</button>
+                <span id="cat-save-msg" class="cat-msg" role="status" aria-live="polite"></span>
+              </div>
+            </fieldset>
+          </form>
+
+          <div class="catalog-import-box">
+            <strong>Đồng bộ nhanh từ file Tổng hợp (.xlsx)</strong>
+            <p class="field-help">Nếu bạn có file <code>Tổng hợp chi tiết xuất hàng</code> mới vừa thêm nhiều mã, tải lên đây để cập nhật toàn bộ danh mục của ứng dụng.</p>
+            <div class="import-controls">
+              <label for="cat-import-file" class="visually-hidden">Chọn file Tổng hợp Excel để đồng bộ</label>
+              <input type="file" id="cat-import-file" accept=".xlsx" class="input-file-native">
+              <button type="button" id="btn-import-catalog" class="btn btn-secondary">Đồng bộ từ Excel</button>
+            </div>
+          </div>
+        </div>
+
+        <search class="catalog-search-bar">
+          <label for="cat-search-input">Tìm nhanh mã hàng hoặc quy cách:</label>
+          <input type="search" id="cat-search-input" name="q" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Nhập ví dụ: TYF7463, PLATE, 64*24...">
+        </search>
+
+        <div tabindex="0" role="region" aria-labelledby="cap-catalog" class="table-wrapper catalog-table-wrap">
+          <table>
+            <caption id="cap-catalog" class="visually-hidden">Danh sách toàn bộ mã hàng PIONEER TPV trong ứng dụng</caption>
+            <thead>
+              <tr>
+                <th scope="col">Mã hàng (Part No)</th>
+                <th scope="col">Tên hàng</th>
+                <th scope="col">Specification (mm)</th>
+                <th scope="col" class="num">Weight/pcs (g)</th>
+                <th scope="col" class="num">Unit Price (USD)</th>
+                <th scope="col" class="num">PCS/Ctn</th>
+                <th scope="col">Sửa</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-catalog"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <datalist id="catalog-parts-datalist"></datalist>
+
+  <!-- Modal 5: Native Confirmation Dialog Before Replacing Initialized PO Ledger -->
+  <dialog id="po-confirm-init-dialog" class="dialog-confirm" closedby="any" aria-labelledby="po-confirm-init-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div>
+          <h1 id="po-confirm-init-title" class="dialog-title">Xác nhận nạp lại Sổ Tồn PO gốc?</h1>
+        </div>
+      </div>
+      <div class="dialog-body">
+        <p id="po-confirm-init-msg" style="margin:0;font-size:0.94rem;color:var(--ink-secondary);"></p>
+        <form method="dialog" class="confirm-actions">
+          <button value="cancel" class="btn btn-secondary" autofocus>Hủy giữ nguyên sổ cũ</button>
+          <button value="append" class="btn btn-secondary">Dùng làm + Cộng dồn PO mới</button>
+          <button value="replace" class="btn btn-primary">Xác nhận thay Sổ gốc</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

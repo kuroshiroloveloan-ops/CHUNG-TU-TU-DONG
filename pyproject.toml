@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tpv-auto"
+version = "0.1.0"
+description = "Automated PIONEER TPV daily customs declaration and customer document generator"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.4",
+    "httpx>=0.29.0",
+    "openpyxl>=3.1.5",
+    "pillow>=11.0.0",
+    "pypdf>=5.0.0",
+    "python-multipart>=0.0.37",
+    "pywebview>=5.3.2",
+    "pywin32>=308",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.11.0",
+    "pytest>=8.3.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tpv_auto"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

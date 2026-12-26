@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import threading
+import time
+import urllib.request
+import uvicorn
+
+from tpv_auto.sandbox_service import ensure_bundled_dir, resolve_writable_app_data_dir
+from tpv_auto.webapp.app import create_app
+
+WINDOW_TITLE = "CustomsHub — Hệ Thống Chứng Từ Xuất Hàng"
+_STDIO_HANDLES: list = []
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def ensure_windowed_stdio(log_dir: Path) -> Path:
+    """Redirect None stdout/stderr in PyInstaller --noconsole mode to a UTF-8 log file."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "desktop_app.log"
+    if not log_file.exists():
+        log_file.write_text("", encoding="utf-8")
+    if sys.stdout is None or sys.stderr is None:
+        fh = log_file.open("a", encoding="utf-8", buffering=1)
+        _STDIO_HANDLES.append(fh)
+        if sys.stdout is None:
+            sys.stdout = fh
+        if sys.stderr is None:
+            sys.stderr = fh
+    return log_file
+
+
+def pick_server_port(preferred_port: int = 8765) -> int:
+    if preferred_port > 0:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", preferred_port))
+                return preferred_port
+            except OSError:
+                pass
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class BackgroundUvicornServer:
+    def __init__(self, app, port: int, host: str = "127.0.0.1") -> None:
+        self.host = host
+        self.port = port
+        self.base_url = f"http://{host}:{port}"
+        self._config = uvicorn.Config(
+            app=app,
+            host=host,
+            port=port,
+            log_config=None,
+            access_log=False,
+        )
+        self._server = uvicorn.Server(self._config)
+        self._thread = threading.Thread(target=self._server.run, name="tpv-uvicorn", daemon=True)
+
+    def start(self, timeout_sec: float = 15.0) -> None:
+        self._thread.start()
+        deadline = time.monotonic() + timeout_sec
+        health_url = f"{self.base_url}/api/health"
+        last_err: Exception | None = None
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            probe_timeout = min(5.0, max(1.0, remaining))
+            try:
+                with _LOOPBACK_OPENER.open(health_url, timeout=probe_timeout) as resp:
+                    if resp.status == 200:
+                        return
+            except Exception as exc:
+                last_err = exc
+                if not self._thread.is_alive():
+                    break
+                time.sleep(0.1)
+        raise RuntimeError(f"Embedded server did not become ready at {health_url}: {last_err}")
+
+    def stop(self, timeout_sec: float = 5.0) -> None:
+        self._server.should_exit = True
+        if self._thread.is_alive():
+            self._thread.join(timeout=timeout_sec)
+
+
+def _focus_existing_window_if_running(app_data_dir: Path) -> bool:
+    inst_file = app_data_dir / "desktop_instance.json"
+    if not inst_file.is_file():
+        return False
+    try:
+        info = json.loads(inst_file.read_text(encoding="utf-8"))
+        port = int(info.get("port", 0))
+        if port <= 0:
+            return False
+        with _LOOPBACK_OPENER.open(f"http://127.0.0.1:{port}/api/health", timeout=2.5) as resp:
+            if resp.status != 200:
+                return False
+    except Exception:
+        return False
+
+    if sys.platform == "win32":
+        try:
+            user32 = ctypes.windll.user32
+            hwnd = user32.FindWindowW(None, WINDOW_TITLE)
+            if hwnd:
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                user32.SetForegroundWindow(hwnd)
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="CustomsHub Desktop Application")
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Mở cửa sổ kiểm tra khởi động tự động trong 2 giây rồi đóng sạch để kiểm định gói .exe",
+    )
+    args = parser.parse_args(argv)
+
+    app_data_dir = resolve_writable_app_data_dir()
+    ensure_windowed_stdio(app_data_dir / "logs")
+
+    if not args.smoke_test and _focus_existing_window_if_running(app_data_dir):
+        return 0
+
+    bundled_dir = ensure_bundled_dir(
+        (app_data_dir / "bundled") if getattr(sys, "frozen", False) else None
+    )
+    jobs_dir = app_data_dir / "jobs"
+    ledger_dir = app_data_dir / "po_ledger"
+
+    app = create_app(
+        bundled_dir=bundled_dir,
+        jobs_root=jobs_dir,
+        ledger_dir=ledger_dir,
+    )
+    port = pick_server_port(0 if args.smoke_test else 8765)
+    bg_server = BackgroundUvicornServer(app=app, port=port)
+    bg_server.start(timeout_sec=20.0)
+
+    inst_file = app_data_dir / "desktop_instance.json"
+    if not args.smoke_test:
+        inst_file.write_text(
+            json.dumps({"pid": os.getpid(), "port": port, "url": bg_server.base_url}),
+            encoding="utf-8",
+        )
+
+    try:
+        import webview
+
+        webview.settings["ALLOW_DOWNLOADS"] = True
+        window = webview.create_window(
+            title=WINDOW_TITLE,
+            url=f"{bg_server.base_url}/",
+            width=1420,
+            height=890,
+            min_size=(960, 640),
+            text_select=True,
+        )
+
+        if args.smoke_test:
+            def _smoke_worker(win) -> None:
+                time.sleep(1.8)
+                with _LOOPBACK_OPENER.open(f"{bg_server.base_url}/api/health", timeout=5.0) as resp:
+                    health_payload = json.loads(resp.read().decode("utf-8"))
+                title_js = win.evaluate_js("document.title")
+                has_po_btn = bool(win.evaluate_js("Boolean(document.getElementById('btn-inspect-po'))"))
+                (app_data_dir / "smoke_test_ok.json").write_text(
+                    json.dumps(
+                        {
+                            "ok": True,
+                            "frozen": bool(getattr(sys, "frozen", False)),
+                            "port": port,
+                            "title": title_js,
+                            "has_po_btn": has_po_btn,
+                            "health": health_payload,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                win.destroy()
+
+            webview.start(_smoke_worker, window, gui="edgechromium")
+        else:
+            webview.start(gui="edgechromium")
+        return 0
+    finally:
+        if not args.smoke_test:
+            inst_file.unlink(missing_ok=True)
+        bg_server.stop()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

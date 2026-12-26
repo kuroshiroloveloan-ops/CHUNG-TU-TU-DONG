@@ -1,0 +1,115 @@
+import re
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+from tpv_auto.webapp.app import create_app
+
+
+def test_frontend_slots_split_click_to_inspect_from_upload_buttons(tmp_path: Path):
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "po_ledger",
+    )
+    client = TestClient(app)
+    res = client.get("/")
+    assert res.status_code == 200
+    html = res.text
+
+    # 1. File 1, 2, 3 cards must NOT wrap cards in <label for="file-...">
+    assert 'for="file-po-balance"' not in html
+    assert 'for="file-warehouse"' not in html
+    assert 'for="file-schedule"' not in html
+
+    # 2. Dedicated inspect triggers for File 1, File 2, File 3
+    for inspect_id in ("btn-inspect-po", "btn-inspect-warehouse", "btn-inspect-schedule"):
+        assert f'id="{inspect_id}"' in html
+
+    # 3. Dedicated upload / PO ledger action buttons
+    for btn_id in (
+        "btn-po-init",
+        "btn-po-append",
+        "btn-po-reconcile",
+        "btn-upload-warehouse",
+        "btn-upload-schedule",
+    ):
+        assert f'id="{btn_id}"' in html
+
+    # 4. Native <dialog closedby="any"> modals without redundant role="dialog" or aria-modal
+    for dlg_id in ("po-ledger-dialog", "warehouse-dialog", "schedule-dialog", "catalog-dialog"):
+        assert f'id="{dlg_id}"' in html
+    assert 'role="dialog"' not in html
+    assert "aria-modal" not in html
+
+    # 5. No nested <form> inside #generator-form
+    gen_form_match = re.search(r'<form[^>]*id="generator-form"[^>]*>(.*?)</form>', html, flags=re.DOTALL)
+    assert gen_form_match is not None
+    assert "<form" not in gen_form_match.group(1)
+
+
+def test_modal_css_prevents_table_flex_collapse_and_uses_native_confirm_dialog(tmp_path: Path):
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "po_ledger",
+    )
+    client = TestClient(app)
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+
+    assert 'id="po-confirm-init-dialog"' in html
+    assert "window.confirm" not in js
+    assert "toISOString().slice(0, 10)" not in js
+    assert "min-block-size: 280px" in css
+    assert "flex-shrink: 0" in css
+
+
+def test_list_chung_tu_task_mode_ui_elements_present(tmp_path: Path):
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "po_ledger",
+    )
+    client = TestClient(app)
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+
+    # 1. Task mode switcher buttons & dedicated panels
+    assert 'id="btn-mode-declaration"' in html
+    assert 'id="btn-mode-list-ct"' in html
+    assert 'id="task-panel-declaration"' in html
+    assert 'id="task-panel-list-ct"' in html
+
+    # 2. Dedicated form and controls inside #list-ct-form (not nested inside #generator-form)
+    lct_form_match = re.search(r'<form[^>]*id="list-ct-form"[^>]*>(.*?)</form>', html, flags=re.DOTALL)
+    assert lct_form_match is not None
+    lct_form_html = lct_form_match.group(1)
+    assert "<form" not in lct_form_html
+
+    gen_form_match = re.search(r'<form[^>]*id="generator-form"[^>]*>(.*?)</form>', html, flags=re.DOTALL)
+    assert gen_form_match is not None
+    assert 'id="list-ct-form"' not in gen_form_match.group(1)
+
+    for control_id in (
+        "select-list-ct-job",
+        "file-list-ct-source",
+        "input-truck-info",
+        "btn-generate-list-ct",
+    ):
+        assert f'id="{control_id}"' in lct_form_html
+
+    # Source radio toggle for "job" vs "upload"
+    assert re.search(r'type="radio"[^>]*value="job"', lct_form_html) is not None
+    assert re.search(r'type="radio"[^>]*value="upload"', lct_form_html) is not None
+
+    # Result download card & 1-click shortcut in #download-panel
+    assert 'id="list-ct-result-box"' in html
+    assert 'id="btn-goto-list-ct-current"' in html
+
+    # 3. JS wiring to API contract, shortcut class, and truck info history badge
+    assert "/api/list-chung-tu/generate" in js
+    assert "btn-hist-list-ct" in js
+    assert "list_chung_tu_truck_info" in js
+    assert "task-switcher" in css
