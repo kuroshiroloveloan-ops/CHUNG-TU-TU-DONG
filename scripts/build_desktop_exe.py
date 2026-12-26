@@ -173,6 +173,11 @@ def build(version: str | None = None) -> Path:
     if not exe_path.is_file():
         raise FileNotFoundError(f"Build failed: {exe_path} was not created")
 
+    src_ico = proj / "assets" / "app_icon.ico"
+    if src_ico.is_file():
+        shutil.copy2(src_ico, target_out / "app_icon.ico")
+        shutil.copy2(src_ico, target_out / "customshub_icon.ico")
+
     readme = target_out / "HUONG_DAN_SU_DUNG_PORTABLE.txt"
     readme.write_text(
         "CUSTOMSHUB — HỆ THỐNG TỰ ĐỘNG HÓA CHỨNG TỪ XUẤT HÀNG (BẢN WINDOWS)\n"

@@ -102,7 +102,7 @@ def test_updater_api_and_ui_contract_check_token_and_apply(tmp_path: Path, monke
     fake_new_exe = b"MZ" + (b"\x00" * 4096)
     fake_sha = hashlib.sha256(fake_new_exe).hexdigest()
 
-    def _fake_fetch_latest(repo_slug=None, github_token=None):
+    def _fake_fetch_latest(repo_slug=None):
         return {
             "tag_name": "v9.9.9",
             "release_title": "CustomsHub v9.9.9",
@@ -116,7 +116,7 @@ def test_updater_api_and_ui_contract_check_token_and_apply(tmp_path: Path, monke
             "body": "Test release notes",
         }
 
-    def _fake_download(release_info, dst_dir, github_token=None, min_bytes=1024):
+    def _fake_download(release_info, dst_dir, min_bytes=1024):
         out = dst_dir / "CustomsHub-TPV.exe.download"
         out.write_bytes(fake_new_exe)
         return out
@@ -135,30 +135,33 @@ def test_updater_api_and_ui_contract_check_token_and_apply(tmp_path: Path, monke
     )
     client = TestClient(app)
 
-    # 1. UI HTML contract
+    # 1. UI HTML contract (clean 1-click dialog WITHOUT GitHub token clutter)
     html = client.get("/").text
     assert 'id="btn-check-update"' in html
-    assert "Kiểm tra &amp; Cập nhật bản mới" in html or "Kiểm tra & Cập nhật bản mới" in html
     assert 'id="updater-dialog"' in html
     assert 'id="version-badge"' in html
+    assert "updater-token-details" not in html
+    assert "input-github-token" not in html
+    assert "btn-save-github-token" not in html
 
-    # 2. Health includes version
+    # 2. Health includes version & app icon route serves real .ico bytes
     h = client.get("/api/health").json()
     assert h["ok"] is True
     assert "version" in h
+
+    ico_resp = client.get("/api/app-icon.ico")
+    assert ico_resp.status_code == 200
+    assert len(ico_resp.content) > 5_000
 
     # 3. Check for update detects v9.9.9 > current
     chk = client.get("/api/updater/check").json()
     assert chk["ok"] is True
     assert chk["update_available"] is True
     assert chk["latest"]["tag_name"] == "v9.9.9"
-    assert chk["has_token"] is False
 
-    # 4. Save optional GitHub token for private repo mode
-    tok_res = client.post("/api/updater/token", json={"github_token": "ghp_testtoken123"}).json()
-    assert tok_res["ok"] is True
-    assert tok_res["has_token"] is True
-    assert (app_data_dir / "updater_config.json").is_file()
+    # 4. Token endpoint must not exist anymore
+    tok_res = client.post("/api/updater/token", json={"github_token": "ghp_testtoken123"})
+    assert tok_res.status_code == 404
 
     # 5. Guard against overwriting python.exe when not frozen
     monkeypatch.setattr(sys, "frozen", False, raising=False)

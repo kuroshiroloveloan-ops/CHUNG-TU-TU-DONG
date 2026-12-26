@@ -5,6 +5,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,8 +19,60 @@ from tpv_auto.updater import cleanup_stale_old_executables
 from tpv_auto.webapp.app import create_app
 
 WINDOW_TITLE = "CustomsHub — Hệ Thống Chứng Từ Xuất Hàng"
+APP_USER_MODEL_ID = "Vonmax.CustomsHub.TPV.1"
 _STDIO_HANDLES: list = []
 _LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def resolve_app_icon_path(app_data_dir: Path | None = None) -> Path | None:
+    """Resolve and persist a real on-disk .ico file for both dev and frozen (--onefile/--onedir) modes."""
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        if hasattr(sys, "_MEIPASS"):
+            candidates.append(Path(getattr(sys, "_MEIPASS")) / "assets" / "app_icon.ico")
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "app_icon.ico")
+        candidates.append(exe_dir / "customshub_icon.ico")
+    candidates.append(Path(__file__).resolve().parents[2] / "assets" / "app_icon.ico")
+
+    src_ico = next((p for p in candidates if p.is_file()), None)
+    if src_ico is None:
+        return None
+
+    if getattr(sys, "frozen", False):
+        target_adata = app_data_dir or resolve_writable_app_data_dir()
+        target_adata.mkdir(parents=True, exist_ok=True)
+        persisted_ico = target_adata / "app_icon.ico"
+        try:
+            if not persisted_ico.is_file() or persisted_ico.stat().st_size != src_ico.stat().st_size:
+                shutil.copy2(src_ico, persisted_ico)
+            return persisted_ico
+        except OSError:
+            return src_ico
+    return src_ico
+
+
+def _apply_win32_window_icons(title: str, ico_path: Path | None) -> None:
+    if sys.platform != "win32" or ico_path is None or not ico_path.is_file():
+        return
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, title)
+        if not hwnd:
+            return
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        h_small = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+        h_big = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, 48, 48, LR_LOADFROMFILE)
+        if h_small:
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
+        if h_big:
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+    except Exception:
+        pass
 
 
 def ensure_windowed_stdio(log_dir: Path) -> Path:
@@ -128,11 +181,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+        except Exception:
+            pass
+
     if getattr(sys, "frozen", False):
         cleanup_stale_old_executables(Path(sys.executable))
 
     app_data_dir = resolve_writable_app_data_dir()
     ensure_windowed_stdio(app_data_dir / "logs")
+    icon_path = resolve_app_icon_path(app_data_dir=app_data_dir)
 
     if not args.smoke_test and _focus_existing_window_if_running(app_data_dir):
         return 0
@@ -165,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         jobs_root=jobs_dir,
         ledger_dir=ledger_dir,
         app_data_dir=app_data_dir,
+        icon_path=icon_path,
         restart_callback=_schedule_restart,
     )
     port = pick_server_port(0 if args.smoke_test else 8765)
@@ -185,15 +246,19 @@ def main(argv: list[str] | None = None) -> int:
         window = webview.create_window(
             title=WINDOW_TITLE,
             url=f"{bg_server.base_url}/",
-            width=1420,
-            height=890,
+            width=1440,
+            height=900,
             min_size=(960, 640),
             text_select=True,
         )
         window_holder["win"] = window
+        window.events.shown += lambda: _apply_win32_window_icons(WINDOW_TITLE, icon_path)
+
+        icon_arg = str(icon_path) if icon_path is not None and icon_path.is_file() else None
 
         if args.smoke_test:
             def _smoke_worker(win) -> None:
+                _apply_win32_window_icons(WINDOW_TITLE, icon_path)
                 time.sleep(1.8)
                 with _LOOPBACK_OPENER.open(f"{bg_server.base_url}/api/health", timeout=5.0) as resp:
                     health_payload = json.loads(resp.read().decode("utf-8"))
@@ -209,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
                             "title": title_js,
                             "has_po_btn": has_po_btn,
                             "has_update_btn": has_update_btn,
+                            "icon_exists": bool(icon_path and icon_path.is_file()),
                             "health": health_payload,
                         },
                         ensure_ascii=False,
@@ -218,9 +284,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 win.destroy()
 
-            webview.start(_smoke_worker, window, gui="edgechromium")
+            webview.start(_smoke_worker, window, gui="edgechromium", icon=icon_arg)
         else:
-            webview.start(gui="edgechromium")
+            webview.start(gui="edgechromium", icon=icon_arg)
     finally:
         if not args.smoke_test:
             inst_file.unlink(missing_ok=True)

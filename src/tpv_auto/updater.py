@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -9,7 +8,6 @@ import uuid
 import httpx
 
 DEFAULT_GITHUB_REPO = "kuroshiroloveloan-ops/CHUNG-TU-TU-DONG"
-UPDATER_CONFIG_FILENAME = "updater_config.json"
 _SHA256_RE = re.compile(r"\b([A-Fa-f0-9]{64})\b")
 
 
@@ -62,29 +60,6 @@ def is_newer_version(current_version: str, remote_tag: str) -> bool:
     if cur is None or rem is None:
         return False
     return rem > cur
-
-
-def load_updater_config(app_data_dir: Path) -> dict:
-    cfg_path = app_data_dir / UPDATER_CONFIG_FILENAME
-    if not cfg_path.is_file():
-        return {"github_repo": DEFAULT_GITHUB_REPO, "github_token": ""}
-    try:
-        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
-        return {
-            "github_repo": str(raw.get("github_repo") or DEFAULT_GITHUB_REPO).strip(),
-            "github_token": str(raw.get("github_token") or "").strip(),
-        }
-    except Exception:
-        return {"github_repo": DEFAULT_GITHUB_REPO, "github_token": ""}
-
-
-def save_updater_token(app_data_dir: Path, github_token: str) -> dict:
-    app_data_dir.mkdir(parents=True, exist_ok=True)
-    cfg = load_updater_config(app_data_dir)
-    cfg["github_token"] = (github_token or "").strip()
-    cfg_path = app_data_dir / UPDATER_CONFIG_FILENAME
-    cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"ok": True, "has_token": bool(cfg["github_token"])}
 
 
 def parse_github_release_payload(payload: dict) -> dict:
@@ -144,10 +119,7 @@ def parse_github_release_payload(payload: dict) -> dict:
     }
 
 
-def fetch_latest_github_release(
-    repo_slug: str | None = None,
-    github_token: str | None = None,
-) -> dict:
+def fetch_latest_github_release(repo_slug: str | None = None) -> dict:
     slug = (repo_slug or DEFAULT_GITHUB_REPO).strip()
     api_url = f"https://api.github.com/repos/{slug}/releases/latest"
     headers = {
@@ -155,9 +127,6 @@ def fetch_latest_github_release(
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "CustomsHub-TPV-Updater",
     }
-    token = (github_token or "").strip()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
 
     try:
         with httpx.Client(follow_redirects=True, timeout=15.0) as client:
@@ -169,20 +138,10 @@ def fetch_latest_github_release(
             error_code="NETWORK_ERROR",
         ) from exc
 
-    if resp.status_code in (401, 403, 404):
-        hint = (
-            "Kho GitHub có thể đã chuyển sang chế độ Riêng tư (Private) hoặc Token không hợp lệ. "
-            "Hãy mở mục 'Cài đặt Token (khi kho Private)' bên dưới để nhập GitHub Read-only Token."
-        )
-        raise UpdaterError(
-            f"Không truy cập được bản phát hành mới nhất (HTTP {resp.status_code}). {hint}",
-            status_code=resp.status_code,
-            error_code="AUTH_OR_NOT_FOUND",
-        )
     if resp.status_code != 200:
         raise UpdaterError(
-            f"GitHub Releases trả về mã lỗi HTTP {resp.status_code}.",
-            status_code=502,
+            f"Không truy cập được bản phát hành mới nhất trên GitHub Releases (HTTP {resp.status_code}).",
+            status_code=resp.status_code if resp.status_code in (401, 403, 404) else 502,
             error_code="GITHUB_HTTP_ERROR",
         )
 
@@ -221,28 +180,14 @@ def download_verified_release_exe(
     release_info: dict,
     dst_dir: Path,
     *,
-    github_token: str | None = None,
     min_bytes: int = 1_000_000,
 ) -> Path:
     dst_dir.mkdir(parents=True, exist_ok=True)
-    token = (github_token or "").strip()
-    api_asset_url = str(release_info.get("api_asset_url") or "").strip()
-    direct_url = str(release_info.get("download_url") or "").strip()
-
-    headers = {"User-Agent": "CustomsHub-TPV-Updater"}
-    if token and api_asset_url:
-        target_url = api_asset_url
-        headers["Accept"] = "application/octet-stream"
-        headers["Authorization"] = f"Bearer {token}"
-        headers["X-GitHub-Api-Version"] = "2022-11-28"
-    else:
-        target_url = direct_url or api_asset_url
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-
+    target_url = str(release_info.get("download_url") or release_info.get("api_asset_url") or "").strip()
     if not target_url:
         raise UpdaterError("Không tìm thấy đường dẫn tải file .exe trên GitHub Releases.")
 
+    headers = {"User-Agent": "CustomsHub-TPV-Updater"}
     staged_path = dst_dir / f".update_{uuid.uuid4().hex[:8]}.exe.download"
     try:
         with httpx.Client(follow_redirects=True, timeout=120.0) as client:

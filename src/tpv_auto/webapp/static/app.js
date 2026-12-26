@@ -101,15 +101,12 @@ const catalogDialog = document.getElementById("catalog-dialog");
 const updaterDialog = document.getElementById("updater-dialog");
 const versionBadge = document.getElementById("version-badge");
 const btnCheckUpdate = document.getElementById("btn-check-update");
+const btnCheckUpdateLabel = document.getElementById("btn-check-update-label");
 const updaterCurVer = document.getElementById("updater-cur-ver");
 const updaterLatestVer = document.getElementById("updater-latest-ver");
 const updaterStatusBox = document.getElementById("updater-status-box");
 const updaterProgress = document.getElementById("updater-progress");
 const updaterGuarantees = document.getElementById("updater-guarantees");
-const updaterTokenDetails = document.getElementById("updater-token-details");
-const inputGithubToken = document.getElementById("input-github-token");
-const btnSaveGithubToken = document.getElementById("btn-save-github-token");
-const updaterTokenHint = document.getElementById("updater-token-hint");
 const btnConfirmUpdate = document.getElementById("btn-confirm-update");
 const btnUpdaterCancel = document.getElementById("btn-updater-cancel");
 
@@ -1903,7 +1900,7 @@ async function loadCatalog() {
     const res = await fetch("/api/catalog");
     const data = await res.json();
     state.catalogItems = data.items || [];
-    document.getElementById("catalog-badge").textContent = `Danh mục chuẩn: ${state.catalogItems.length} mã hàng`;
+    document.getElementById("catalog-badge").textContent = `${state.catalogItems.length} mã hàng`;
     const dl = document.getElementById("catalog-parts-datalist");
     if (dl) {
       dl.innerHTML = state.catalogItems.map((it) => `<option value="${esc(it.part_no)}"></option>`).join("");
@@ -2047,6 +2044,11 @@ function setUpdaterStatus(kind, htmlMsg) {
   updaterStatusBox.innerHTML = htmlMsg;
 }
 
+function setUpdateButtonLabel(text) {
+  if (btnCheckUpdateLabel) btnCheckUpdateLabel.textContent = text;
+  else if (btnCheckUpdate) btnCheckUpdate.textContent = text;
+}
+
 async function checkForAppUpdates(openModal = true) {
   if (!updaterDialog || updaterBusy) return;
   if (openModal && !updaterDialog.open) {
@@ -2054,7 +2056,7 @@ async function checkForAppUpdates(openModal = true) {
   }
   if (btnCheckUpdate) {
     btnCheckUpdate.disabled = true;
-    btnCheckUpdate.textContent = "Đang kiểm tra...";
+    setUpdateButtonLabel("Đang kiểm tra...");
   }
   updaterLatestVer.textContent = "Đang kiểm tra...";
   btnConfirmUpdate.hidden = true;
@@ -2069,16 +2071,10 @@ async function checkForAppUpdates(openModal = true) {
       updaterCurVer.textContent = `v${data.current_version}`;
       if (versionBadge) versionBadge.textContent = `v${data.current_version}`;
     }
-    if (updaterTokenHint && data.has_token) {
-      updaterTokenHint.textContent = "Đã lưu GitHub Token trên máy này (nhập ô trống và bấm Lưu nếu muốn xóa).";
-    }
 
     if (!res.ok || !data.ok) {
       updaterLatestVer.textContent = "Không truy cập được";
       setUpdaterStatus("error", esc(data.message || "Không thể kiểm tra bản cập nhật trên GitHub."));
-      if (data.error_code === "AUTH_OR_NOT_FOUND" && updaterTokenDetails) {
-        updaterTokenDetails.open = true;
-      }
       return;
     }
 
@@ -2112,7 +2108,7 @@ async function checkForAppUpdates(openModal = true) {
     updaterProgress.hidden = true;
     if (btnCheckUpdate && !updaterBusy) {
       btnCheckUpdate.disabled = false;
-      btnCheckUpdate.textContent = "Kiểm tra & Cập nhật bản mới";
+      setUpdateButtonLabel("Cập nhật bản mới");
     }
   }
 }
@@ -2127,30 +2123,6 @@ if (btnCheckUpdate) {
   btnCheckUpdate.addEventListener("click", () => checkForAppUpdates(true));
 }
 
-if (btnSaveGithubToken) {
-  btnSaveGithubToken.addEventListener("click", async () => {
-    btnSaveGithubToken.disabled = true;
-    try {
-      const tok = (inputGithubToken?.value || "").trim();
-      const res = await fetch("/api/updater/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ github_token: tok }),
-      });
-      const data = await res.json();
-      if (inputGithubToken) inputGithubToken.value = "";
-      if (updaterTokenHint) {
-        updaterTokenHint.textContent = data.has_token
-          ? "Đã lưu GitHub Token thành công! Đang kiểm tra lại bản cập nhật..."
-          : "Đã xóa GitHub Token cục bộ. Đang kiểm tra lại ở chế độ Public...";
-      }
-      await checkForAppUpdates(false);
-    } finally {
-      btnSaveGithubToken.disabled = false;
-    }
-  });
-}
-
 if (btnConfirmUpdate) {
   btnConfirmUpdate.addEventListener("click", async () => {
     if (updaterBusy) return;
@@ -2159,7 +2131,7 @@ if (btnConfirmUpdate) {
     if (btnUpdaterCancel) btnUpdaterCancel.disabled = true;
     if (btnCheckUpdate) {
       btnCheckUpdate.disabled = true;
-      btnCheckUpdate.textContent = "Đang nâng cấp...";
+      setUpdateButtonLabel("Đang nâng cấp...");
     }
     updaterProgress.hidden = false;
     setUpdaterStatus(
@@ -2190,7 +2162,7 @@ if (btnConfirmUpdate) {
       if (btnUpdaterCancel) btnUpdaterCancel.disabled = false;
       if (btnCheckUpdate) {
         btnCheckUpdate.disabled = false;
-        btnCheckUpdate.textContent = "Kiểm tra & Cập nhật bản mới";
+        setUpdateButtonLabel("Cập nhật bản mới");
       }
     }
   });

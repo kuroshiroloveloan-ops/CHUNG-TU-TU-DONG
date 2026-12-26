@@ -74,11 +74,13 @@ def test_topbar_renders_customshub_svg_logo_and_active_customer_profile_badge(tm
     assert "<title>CustomsHub — Hệ Thống Chứng Từ Xuất Hàng</title>" in html
     assert '<link rel="icon"' in html
 
-    # Brand mark must render inline SVG vector logo instead of hardcoded "TPV" text
+    # Brand mark must render inline SVG vector logo with explicit xmlns and clean concentric circles
     mark_match = re.search(r'<div class="brand-mark"[^>]*>(.*?)</div>', html, flags=re.DOTALL)
     assert mark_match is not None
     mark_inner = mark_match.group(1).strip()
     assert "<svg" in mark_inner
+    assert 'xmlns="http://www.w3.org/2000/svg"' in mark_inner
+    assert 'paint-order="stroke"' not in mark_inner
     assert mark_inner != "TPV"
 
     # Platform title, subtitle, and scoped active customer profile badge
@@ -88,3 +90,23 @@ def test_topbar_renders_customshub_svg_logo_and_active_customer_profile_badge(tm
     assert badge_match is not None
     assert "Hồ sơ đang mở:" in badge_match.group(1)
     assert "PIONEER TPV" in badge_match.group(1)
+
+
+def test_resolve_app_icon_path_handles_dev_and_onefile_meipass(tmp_path: Path, monkeypatch):
+    import sys
+    from tpv_auto.desktop import resolve_app_icon_path
+
+    dev_ico = resolve_app_icon_path()
+    assert dev_ico is not None and dev_ico.is_file()
+
+    fake_meipass = tmp_path / "_MEI_ICON"
+    (fake_meipass / "assets").mkdir(parents=True)
+    (fake_meipass / "assets" / "app_icon.ico").write_bytes(dev_ico.read_bytes())
+
+    app_data_dir = tmp_path / "app_data"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(fake_meipass), raising=False)
+
+    frozen_ico = resolve_app_icon_path(app_data_dir=app_data_dir)
+    assert frozen_ico is not None and frozen_ico.is_file()
+    assert frozen_ico == app_data_dir / "app_icon.ico"

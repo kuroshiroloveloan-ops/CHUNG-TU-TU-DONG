@@ -102,10 +102,6 @@ class ManualAddPoPayload(BaseModel):
     note: str = ""
 
 
-class UpdaterTokenPayload(BaseModel):
-    github_token: str = ""
-
-
 def _save_upload(upload: UploadFile | None, dst_dir: Path, fallback_name: str) -> Path | None:
     if upload is None or not upload.filename:
         return None
@@ -265,15 +261,25 @@ def _decorate_job_urls(job_data: dict) -> dict:
     }
 
 
+def _resolve_default_icon_path() -> Path | None:
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(getattr(sys, "_MEIPASS")) / "assets" / "app_icon.ico")
+    candidates.append(Path(__file__).resolve().parents[3] / "assets" / "app_icon.ico")
+    return next((p for p in candidates if p.is_file()), None)
+
+
 def create_app(
     bundled_dir: Path | None = None,
     jobs_root: Path | None = None,
     ledger_dir: Path | None = None,
     app_data_dir: Path | None = None,
+    icon_path: Path | None = None,
     restart_callback: Callable[[Path], None] | None = None,
 ) -> FastAPI:
     adata = app_data_dir or DEFAULT_APP_DATA_DIR
     adata.mkdir(parents=True, exist_ok=True)
+    resolved_icon = icon_path or _resolve_default_icon_path()
     bdir = ensure_bundled_dir(bundled_dir or DEFAULT_BUNDLED_DIR)
     jroot = jobs_root or (adata / "jobs")
     jroot.mkdir(parents=True, exist_ok=True)
@@ -316,15 +322,17 @@ def create_app(
             "today": date.today().isoformat(),
         }
 
+    @app.get("/api/app-icon.ico")
+    def get_app_icon() -> FileResponse:
+        if resolved_icon is None or not resolved_icon.is_file():
+            raise HTTPException(status_code=404, detail="Icon not found")
+        return FileResponse(path=resolved_icon, media_type="image/x-icon")
+
     @app.get("/api/updater/check")
     def check_app_update() -> JSONResponse:
-        cfg = updater_service.load_updater_config(adata)
         cur_short = updater_service.format_short_version(__version__)
         try:
-            latest = updater_service.fetch_latest_github_release(
-                repo_slug=cfg["github_repo"],
-                github_token=cfg["github_token"],
-            )
+            latest = updater_service.fetch_latest_github_release()
             has_newer = updater_service.is_newer_version(cur_short, latest["tag_name"])
             return JSONResponse(
                 status_code=200,
@@ -332,7 +340,6 @@ def create_app(
                     "ok": True,
                     "current_version": cur_short,
                     "frozen": bool(getattr(sys, "frozen", False)),
-                    "has_token": bool(cfg["github_token"]),
                     "update_available": has_newer,
                     "latest": latest,
                 },
@@ -345,13 +352,8 @@ def create_app(
                     "error_code": exc.error_code,
                     "message": str(exc),
                     "current_version": cur_short,
-                    "has_token": bool(cfg["github_token"]),
                 },
             )
-
-    @app.post("/api/updater/token")
-    def save_app_updater_token(payload: UpdaterTokenPayload) -> dict:
-        return updater_service.save_updater_token(adata, payload.github_token)
 
     @app.post("/api/updater/apply")
     def apply_app_update() -> JSONResponse:
@@ -367,17 +369,12 @@ def create_app(
                 },
             )
 
-        cfg = updater_service.load_updater_config(adata)
         current_exe = Path(sys.executable).resolve()
         try:
-            latest = updater_service.fetch_latest_github_release(
-                repo_slug=cfg["github_repo"],
-                github_token=cfg["github_token"],
-            )
+            latest = updater_service.fetch_latest_github_release()
             staged_exe = updater_service.download_verified_release_exe(
                 latest,
                 current_exe.parent,
-                github_token=cfg["github_token"],
             )
             updater_service.atomic_swap_running_executable(current_exe, staged_exe)
             if restart_callback is not None:
