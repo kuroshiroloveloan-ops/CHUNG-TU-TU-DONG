@@ -77,23 +77,25 @@ jobs:
           $title = "CustomsHub — Chứng Từ Xuất Hàng PIONEER TPV $tag (1 File .EXE Duy Nhất)"
           $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
           $notesLines = @(
-            "## CustomsHub — Hệ Thống Chứng Từ Xuất Hàng PIONEER TPV ($tag) — Bản tự động xuất bản mới nhất từ nhánh `main`",
-            "",
-            "### Tải về & Chạy ngay (1 file `.exe` duy nhất — không cần cài thêm Python hay thư viện):",
-            "- **`CustomsHub-TPV.exe`** (`$exeSizeMb MB`): Tải 1 file duy nhất này về máy Windows 10/11 và **nhấp đúp mở là chạy ngay lập tức** (đã đóng gói sẵn Python 3.12 + FastAPI + Giao diện WebView2 + Icon + Phôi chứng từ chuẩn).",
-            "- Dữ liệu **Sổ Cái Tồn PO (`po_ledger`)**, danh mục mã hàng và lịch sử các lô chứng từ (`jobs`) tự động lưu tại thư mục `app_data/` nằm ngay cạnh file `CustomsHub-TPV.exe`.",
-            "- *Lưu ý:* Máy tính xuất chứng từ cần có sẵn **Microsoft Excel** hoặc **WPS Office** để tính toán công thức workbook và xuất PDF đóng dấu.",
-            "",
-            "### Cập nhật tự động 1-click cho máy đã tải từ trước:",
-            "- Trên các máy đã mở phần mềm từ trước, chỉ cần bấm nút màu xanh dương **\"Kiểm tra & Cập nhật bản mới\"** ở góc trên bên phải là ứng dụng tự tải bản `$tag` này về xác thực `SHA-256`, nâng cấp và tự khởi động lại ngay (giữ nguyên 100% Sổ Cái Tồn PO & lịch sử chứng từ).",
-            "",
-            "### Tính năng tích hợp:",
-            "- **Tác vụ 1 — Làm bộ chứng từ tờ khai xuất hàng:** Tự động trừ lùi Sổ Cái Tồn PO theo FIFO, tách bộ `-1` (Lô B) / `-2` (Lô V), đóng dấu PDF (`175pt`), căn chỉnh định dạng chuẩn (`dd.mmm`, phóng `55%`, font chữ ký chuẩn `16pt`/`30pt`) và đóng gói trọn bộ `.zip`.",
-            "- **Tác vụ 2 — Xuất `List chứng từ & BBGN` khi có xe:** Cập nhật nhanh biển số xe & tài xế để xuất riêng file `dd.mmm List chứng từ & BBGN PIONEER TPV.xlsx` đã lọc sạch sheet thừa.",
-            "",
-            "### Kiểm tra toàn vẹn file (`SHA-256`):",
-            "- ``CustomsHub-TPV.exe``: ``$exeSha256``"
-          )
+            '## CustomsHub — Hệ Thống Chứng Từ Xuất Hàng PIONEER TPV ({TAG}) — Bản tự động xuất bản mới nhất từ nhánh `main`',
+            '',
+            '### Tải về & Chạy ngay (1 file `.exe` duy nhất — không cần cài thêm Python hay thư viện):',
+            '- **`CustomsHub-TPV.exe`** (`{SIZE_MB} MB`): Tải 1 file duy nhất này về máy Windows 10/11 và **nhấp đúp mở là chạy ngay lập tức** (đã đóng gói sẵn Python 3.12 + FastAPI + Giao diện WebView2 + Icon + Phôi chứng từ chuẩn).',
+            '- Dữ liệu **Sổ Cái Tồn PO (`po_ledger`)**, danh mục mã hàng và lịch sử các lô chứng từ (`jobs`) tự động lưu tại thư mục `app_data/` nằm ngay cạnh file `CustomsHub-TPV.exe`.',
+            '- *Lưu ý:* Máy tính xuất chứng từ cần có sẵn **Microsoft Excel** hoặc **WPS Office** để tính toán công thức workbook và xuất PDF đóng dấu.',
+            '',
+            '### Cập nhật tự động 1-click cho máy đã tải từ trước:',
+            '- Trên các máy đã mở phần mềm từ trước, chỉ cần bấm nút màu xanh dương **"Kiểm tra & Cập nhật bản mới"** ở góc trên bên phải là ứng dụng tự tải bản `{TAG}` này về xác thực `SHA-256`, nâng cấp và tự khởi động lại ngay (giữ nguyên 100% Sổ Cái Tồn PO & lịch sử chứng từ).',
+            '',
+            '### Tính năng tích hợp:',
+            '- **Tác vụ 1 — Làm bộ chứng từ tờ khai xuất hàng:** Tự động trừ lùi Sổ Cái Tồn PO theo FIFO, tách bộ `-1` (Lô B) / `-2` (Lô V), đóng dấu PDF (`175pt`), căn chỉnh định dạng chuẩn (`dd.mmm`, phóng `55%`, font chữ ký chuẩn `16pt`/`30pt`) và đóng gói trọn bộ `.zip`.',
+            '- **Tác vụ 2 — Xuất `List chứng từ & BBGN` khi có xe:** Cập nhật nhanh biển số xe & tài xế để xuất riêng file `dd.mmm List chứng từ & BBGN PIONEER TPV.xlsx` đã lọc sạch sheet thừa.',
+            '',
+            '### Kiểm tra toàn vẹn file (`SHA-256`):',
+            '- `CustomsHub-TPV.exe`: `{SHA256}`'
+          ) | ForEach-Object {
+            $_.Replace('{TAG}', $tag).Replace('{SIZE_MB}', "$exeSizeMb").Replace('{SHA256}', $exeSha256)
+          }
           [System.IO.File]::WriteAllLines($notesFile, $notesLines, [System.Text.UTF8Encoding]::new($false))
 
           $exists = $false
