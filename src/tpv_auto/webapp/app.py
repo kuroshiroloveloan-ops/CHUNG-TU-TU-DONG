@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 import json
@@ -17,6 +18,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
+
+from tpv_auto import __version__, updater as updater_service
 
 from tpv_auto.fifo_po import InsufficientPoBalanceError
 from tpv_auto.file_inspectors import (
@@ -97,6 +100,10 @@ class ManualAddPoPayload(BaseModel):
     reqd_date: str | None = None
     unit_price: str | None = None
     note: str = ""
+
+
+class UpdaterTokenPayload(BaseModel):
+    github_token: str = ""
 
 
 def _save_upload(upload: UploadFile | None, dst_dir: Path, fallback_name: str) -> Path | None:
@@ -262,16 +269,20 @@ def create_app(
     bundled_dir: Path | None = None,
     jobs_root: Path | None = None,
     ledger_dir: Path | None = None,
+    app_data_dir: Path | None = None,
+    restart_callback: Callable[[Path], None] | None = None,
 ) -> FastAPI:
+    adata = app_data_dir or DEFAULT_APP_DATA_DIR
+    adata.mkdir(parents=True, exist_ok=True)
     bdir = ensure_bundled_dir(bundled_dir or DEFAULT_BUNDLED_DIR)
-    jroot = jobs_root or (DEFAULT_APP_DATA_DIR / "jobs")
+    jroot = jobs_root or (adata / "jobs")
     jroot.mkdir(parents=True, exist_ok=True)
-    ldir = ledger_dir or (DEFAULT_APP_DATA_DIR / "po_ledger")
+    ldir = ledger_dir or (adata / "po_ledger")
     ldir.mkdir(parents=True, exist_ok=True)
 
     app = FastAPI(
         title="CustomsHub — Hệ Thống Chứng Từ Xuất Hàng",
-        version="1.2.0",
+        version=__version__,
     )
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -298,10 +309,99 @@ def create_app(
     def health() -> dict:
         return {
             "ok": True,
+            "version": updater_service.format_short_version(__version__),
+            "frozen": bool(getattr(sys, "frozen", False)),
             "catalog_count": _fast_catalog_count(),
             "ledger_initialized": (ldir / ACTIVE_XLSX_NAME).is_file(),
             "today": date.today().isoformat(),
         }
+
+    @app.get("/api/updater/check")
+    def check_app_update() -> JSONResponse:
+        cfg = updater_service.load_updater_config(adata)
+        cur_short = updater_service.format_short_version(__version__)
+        try:
+            latest = updater_service.fetch_latest_github_release(
+                repo_slug=cfg["github_repo"],
+                github_token=cfg["github_token"],
+            )
+            has_newer = updater_service.is_newer_version(cur_short, latest["tag_name"])
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "ok": True,
+                    "current_version": cur_short,
+                    "frozen": bool(getattr(sys, "frozen", False)),
+                    "has_token": bool(cfg["github_token"]),
+                    "update_available": has_newer,
+                    "latest": latest,
+                },
+            )
+        except updater_service.UpdaterError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={
+                    "ok": False,
+                    "error_code": exc.error_code,
+                    "message": str(exc),
+                    "current_version": cur_short,
+                    "has_token": bool(cfg["github_token"]),
+                },
+            )
+
+    @app.post("/api/updater/token")
+    def save_app_updater_token(payload: UpdaterTokenPayload) -> dict:
+        return updater_service.save_updater_token(adata, payload.github_token)
+
+    @app.post("/api/updater/apply")
+    def apply_app_update() -> JSONResponse:
+        cur_short = updater_service.format_short_version(__version__)
+        if not getattr(sys, "frozen", False):
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "ok": False,
+                    "error_code": "NOT_FROZEN_EXECUTABLE",
+                    "message": "Ứng dụng đang mở từ mã nguồn Python (chế độ phát triển) nên không ghi đè file .exe. Hãy chạy từ file CustomsHub-TPV.exe để tự động nâng cấp.",
+                    "current_version": cur_short,
+                },
+            )
+
+        cfg = updater_service.load_updater_config(adata)
+        current_exe = Path(sys.executable).resolve()
+        try:
+            latest = updater_service.fetch_latest_github_release(
+                repo_slug=cfg["github_repo"],
+                github_token=cfg["github_token"],
+            )
+            staged_exe = updater_service.download_verified_release_exe(
+                latest,
+                current_exe.parent,
+                github_token=cfg["github_token"],
+            )
+            updater_service.atomic_swap_running_executable(current_exe, staged_exe)
+            if restart_callback is not None:
+                restart_callback(current_exe)
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "ok": True,
+                    "previous_version": cur_short,
+                    "updated_to": latest["tag_name"],
+                    "restarting": restart_callback is not None,
+                    "message": f"Đã nâng cấp thành công lên {latest['tag_name']}! Ứng dụng đang tự khởi động lại...",
+                },
+            )
+        except updater_service.UpdaterError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={
+                    "ok": False,
+                    "error_code": exc.error_code,
+                    "message": str(exc),
+                    "current_version": cur_short,
+                },
+            )
 
     @app.get("/api/catalog")
     def get_catalog() -> dict:

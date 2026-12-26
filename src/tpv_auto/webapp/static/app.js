@@ -98,6 +98,20 @@ const poConfirmInitDialog = document.getElementById("po-confirm-init-dialog");
 const warehouseDialog = document.getElementById("warehouse-dialog");
 const scheduleDialog = document.getElementById("schedule-dialog");
 const catalogDialog = document.getElementById("catalog-dialog");
+const updaterDialog = document.getElementById("updater-dialog");
+const versionBadge = document.getElementById("version-badge");
+const btnCheckUpdate = document.getElementById("btn-check-update");
+const updaterCurVer = document.getElementById("updater-cur-ver");
+const updaterLatestVer = document.getElementById("updater-latest-ver");
+const updaterStatusBox = document.getElementById("updater-status-box");
+const updaterProgress = document.getElementById("updater-progress");
+const updaterGuarantees = document.getElementById("updater-guarantees");
+const updaterTokenDetails = document.getElementById("updater-token-details");
+const inputGithubToken = document.getElementById("input-github-token");
+const btnSaveGithubToken = document.getElementById("btn-save-github-token");
+const updaterTokenHint = document.getElementById("updater-token-hint");
+const btnConfirmUpdate = document.getElementById("btn-confirm-update");
+const btnUpdaterCancel = document.getElementById("btn-updater-cancel");
 
 // Fallback for <dialog closedby="any"> where browser lacks native closedBy
 if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -2022,12 +2036,175 @@ document.getElementById("btn-import-catalog").addEventListener("click", async (e
   }
 });
 
+let updaterBusy = false;
+
+function setUpdaterStatus(kind, htmlMsg) {
+  if (!updaterStatusBox) return;
+  updaterStatusBox.classList.remove("is-up-to-date", "is-update-ready", "is-error");
+  if (kind === "up-to-date") updaterStatusBox.classList.add("is-up-to-date");
+  else if (kind === "ready") updaterStatusBox.classList.add("is-update-ready");
+  else if (kind === "error") updaterStatusBox.classList.add("is-error");
+  updaterStatusBox.innerHTML = htmlMsg;
+}
+
+async function checkForAppUpdates(openModal = true) {
+  if (!updaterDialog || updaterBusy) return;
+  if (openModal && !updaterDialog.open) {
+    updaterDialog.showModal();
+  }
+  if (btnCheckUpdate) {
+    btnCheckUpdate.disabled = true;
+    btnCheckUpdate.textContent = "Đang kiểm tra...";
+  }
+  updaterLatestVer.textContent = "Đang kiểm tra...";
+  btnConfirmUpdate.hidden = true;
+  updaterGuarantees.hidden = true;
+  updaterProgress.hidden = false;
+  setUpdaterStatus("info", "Đang kết nối tới GitHub Releases để kiểm tra phiên bản mới nhất...");
+
+  try {
+    const res = await fetch("/api/updater/check");
+    const data = await res.json();
+    if (data.current_version) {
+      updaterCurVer.textContent = `v${data.current_version}`;
+      if (versionBadge) versionBadge.textContent = `v${data.current_version}`;
+    }
+    if (updaterTokenHint && data.has_token) {
+      updaterTokenHint.textContent = "Đã lưu GitHub Token trên máy này (nhập ô trống và bấm Lưu nếu muốn xóa).";
+    }
+
+    if (!res.ok || !data.ok) {
+      updaterLatestVer.textContent = "Không truy cập được";
+      setUpdaterStatus("error", esc(data.message || "Không thể kiểm tra bản cập nhật trên GitHub."));
+      if (data.error_code === "AUTH_OR_NOT_FOUND" && updaterTokenDetails) {
+        updaterTokenDetails.open = true;
+      }
+      return;
+    }
+
+    const latest = data.latest || {};
+    const sizeText = latest.asset_size ? ` (${fmtBytes(latest.asset_size)})` : "";
+    updaterLatestVer.textContent = `${latest.tag_name || "?"}${sizeText}`;
+
+    if (!data.update_available) {
+      setUpdaterStatus(
+        "up-to-date",
+        `Bạn đang sử dụng phiên bản mới nhất (<strong>v${esc(data.current_version)}</strong>)! Phiên bản trên GitHub hiện tại là <strong>${esc(latest.tag_name)}</strong>.`
+      );
+      btnConfirmUpdate.hidden = true;
+      updaterGuarantees.hidden = true;
+      return;
+    }
+
+    setUpdaterStatus(
+      "ready",
+      `Phát hiện bản cập nhật mới <strong>${esc(latest.tag_name)}</strong> trên GitHub! Bấm <strong>Tải về &amp; Khởi động lại ngay</strong> bên dưới để tự động nâng cấp.`
+    );
+    updaterGuarantees.hidden = false;
+    btnConfirmUpdate.hidden = false;
+    btnConfirmUpdate.disabled = false;
+    btnConfirmUpdate.textContent = `Tải ${latest.tag_name} & Khởi động lại ngay`;
+    btnConfirmUpdate.focus();
+  } catch (err) {
+    updaterLatestVer.textContent = "Lỗi mạng";
+    setUpdaterStatus("error", `Lỗi kết nối khi kiểm tra cập nhật: ${esc(err.message)}`);
+  } finally {
+    updaterProgress.hidden = true;
+    if (btnCheckUpdate && !updaterBusy) {
+      btnCheckUpdate.disabled = false;
+      btnCheckUpdate.textContent = "Kiểm tra & Cập nhật bản mới";
+    }
+  }
+}
+
+if (updaterDialog) {
+  updaterDialog.addEventListener("cancel", (e) => {
+    if (updaterBusy) e.preventDefault();
+  });
+}
+
+if (btnCheckUpdate) {
+  btnCheckUpdate.addEventListener("click", () => checkForAppUpdates(true));
+}
+
+if (btnSaveGithubToken) {
+  btnSaveGithubToken.addEventListener("click", async () => {
+    btnSaveGithubToken.disabled = true;
+    try {
+      const tok = (inputGithubToken?.value || "").trim();
+      const res = await fetch("/api/updater/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ github_token: tok }),
+      });
+      const data = await res.json();
+      if (inputGithubToken) inputGithubToken.value = "";
+      if (updaterTokenHint) {
+        updaterTokenHint.textContent = data.has_token
+          ? "Đã lưu GitHub Token thành công! Đang kiểm tra lại bản cập nhật..."
+          : "Đã xóa GitHub Token cục bộ. Đang kiểm tra lại ở chế độ Public...";
+      }
+      await checkForAppUpdates(false);
+    } finally {
+      btnSaveGithubToken.disabled = false;
+    }
+  });
+}
+
+if (btnConfirmUpdate) {
+  btnConfirmUpdate.addEventListener("click", async () => {
+    if (updaterBusy) return;
+    updaterBusy = true;
+    btnConfirmUpdate.disabled = true;
+    if (btnUpdaterCancel) btnUpdaterCancel.disabled = true;
+    if (btnCheckUpdate) {
+      btnCheckUpdate.disabled = true;
+      btnCheckUpdate.textContent = "Đang nâng cấp...";
+    }
+    updaterProgress.hidden = false;
+    setUpdaterStatus(
+      "info",
+      "Đang tải bản <code>CustomsHub-TPV.exe</code> mới nhất từ GitHub Releases và xác thực <code>SHA-256</code> (vui lòng chờ 5–15 giây)..."
+    );
+
+    try {
+      const res = await fetch("/api/updater/apply", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setUpdaterStatus("error", esc(data.message || "Không thể áp dụng bản cập nhật."));
+        btnConfirmUpdate.disabled = false;
+        return;
+      }
+      updaterProgress.hidden = true;
+      btnConfirmUpdate.hidden = true;
+      setUpdaterStatus(
+        "up-to-date",
+        `<strong>${esc(data.message)}</strong><br>Cửa sổ hiện tại sẽ tự đóng và mở lại phiên bản <strong>${esc(data.updated_to)}</strong> ngay lập tức.`
+      );
+    } catch (err) {
+      setUpdaterStatus("error", `Lỗi khi tải hoặc ghi bản cập nhật: ${esc(err.message)}`);
+      btnConfirmUpdate.disabled = false;
+    } finally {
+      updaterBusy = false;
+      updaterProgress.hidden = true;
+      if (btnUpdaterCancel) btnUpdaterCancel.disabled = false;
+      if (btnCheckUpdate) {
+        btnCheckUpdate.disabled = false;
+        btnCheckUpdate.textContent = "Kiểm tra & Cập nhật bản mới";
+      }
+    }
+  });
+}
+
 // Init
 (async function init() {
   try {
     const res = await fetch("/api/health");
     const h = await res.json();
     inputDocDate.value = h.today || localTodayIso();
+    if (h.version && versionBadge) {
+      versionBadge.textContent = `v${h.version}`;
+    }
   } catch {
     inputDocDate.value = localTodayIso();
   }

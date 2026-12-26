@@ -1676,3 +1676,127 @@ a[aria-disabled="true"] {
 .hist-truck-pill {
   font-size: 0.74rem;
 }
+
+/* In-App Auto Updater Button & Dialog */
+.btn-update {
+  background: #1d4ed8;
+  color: #ffffff;
+  border: 1px solid #1e40af;
+  font-weight: 700;
+}
+
+.btn-update:hover:not(:disabled) {
+  background: #1e40af;
+  border-color: #1e3a8a;
+}
+
+.dialog-updater:modal {
+  inline-size: min(560px, 94vw);
+}
+
+.updater-version-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.updater-ver-box {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.updater-ver-label {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.updater-ver-value {
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.updater-status-box {
+  padding: 0.8rem 0.95rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid #bae6fd;
+  background: var(--info-bg);
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.updater-status-box.is-up-to-date {
+  border-color: #6ee7b7;
+  background: var(--success-bg);
+  color: #065f46;
+}
+
+.updater-status-box.is-update-ready {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+
+.updater-status-box.is-error {
+  border-color: #fca5a5;
+  background: var(--danger-bg);
+  color: #991b1b;
+}
+
+.updater-progress {
+  inline-size: 100%;
+  block-size: 10px;
+}
+
+.updater-guarantees {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+.updater-token-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.85rem;
+  background: var(--surface-subtle);
+  font-size: 0.85rem;
+}
+
+.updater-token-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.updater-token-body {
+  margin-block-start: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.updater-token-row {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.updater-token-row input {
+  flex: 1 1 220px;
+  min-block-size: 40px;
+  padding: 0.45rem 0.65rem;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}

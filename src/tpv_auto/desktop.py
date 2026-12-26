@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -13,6 +14,7 @@ import urllib.request
 import uvicorn
 
 from tpv_auto.sandbox_service import ensure_bundled_dir, resolve_writable_app_data_dir
+from tpv_auto.updater import cleanup_stale_old_executables
 from tpv_auto.webapp.app import create_app
 
 WINDOW_TITLE = "CustomsHub — Hệ Thống Chứng Từ Xuất Hàng"
@@ -126,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if getattr(sys, "frozen", False):
+        cleanup_stale_old_executables(Path(sys.executable))
+
     app_data_dir = resolve_writable_app_data_dir()
     ensure_windowed_stdio(app_data_dir / "logs")
 
@@ -138,10 +143,29 @@ def main(argv: list[str] | None = None) -> int:
     jobs_dir = app_data_dir / "jobs"
     ledger_dir = app_data_dir / "po_ledger"
 
+    window_holder: dict[str, object] = {"win": None}
+    restart_state: dict[str, Path | None] = {"target_exe": None}
+
+    def _schedule_restart(target_exe: Path) -> None:
+        restart_state["target_exe"] = target_exe
+
+        def _close_after_response() -> None:
+            time.sleep(0.35)
+            win = window_holder.get("win")
+            if win is not None:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_close_after_response, name="tpv-updater-restart", daemon=True).start()
+
     app = create_app(
         bundled_dir=bundled_dir,
         jobs_root=jobs_dir,
         ledger_dir=ledger_dir,
+        app_data_dir=app_data_dir,
+        restart_callback=_schedule_restart,
     )
     port = pick_server_port(0 if args.smoke_test else 8765)
     bg_server = BackgroundUvicornServer(app=app, port=port)
@@ -166,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
             min_size=(960, 640),
             text_select=True,
         )
+        window_holder["win"] = window
 
         if args.smoke_test:
             def _smoke_worker(win) -> None:
@@ -174,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
                     health_payload = json.loads(resp.read().decode("utf-8"))
                 title_js = win.evaluate_js("document.title")
                 has_po_btn = bool(win.evaluate_js("Boolean(document.getElementById('btn-inspect-po'))"))
+                has_update_btn = bool(win.evaluate_js("Boolean(document.getElementById('btn-check-update'))"))
                 (app_data_dir / "smoke_test_ok.json").write_text(
                     json.dumps(
                         {
@@ -182,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
                             "port": port,
                             "title": title_js,
                             "has_po_btn": has_po_btn,
+                            "has_update_btn": has_update_btn,
                             "health": health_payload,
                         },
                         ensure_ascii=False,
@@ -194,11 +221,15 @@ def main(argv: list[str] | None = None) -> int:
             webview.start(_smoke_worker, window, gui="edgechromium")
         else:
             webview.start(gui="edgechromium")
-        return 0
     finally:
         if not args.smoke_test:
             inst_file.unlink(missing_ok=True)
         bg_server.stop()
+
+    target_exe = restart_state.get("target_exe")
+    if target_exe is not None and target_exe.is_file():
+        subprocess.Popen([str(target_exe)], cwd=str(target_exe.parent))
+    return 0
 
 
 if __name__ == "__main__":

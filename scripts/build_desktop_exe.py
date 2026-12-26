@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,29 @@ def _stop_running_app_if_needed(exe_name: str) -> None:
     )
     if res.returncode == 0:
         time.sleep(0.8)
+
+
+@contextlib.contextmanager
+def stamp_package_version(init_path: Path, version: str | None):
+    """Temporarily stamp __version__ in src/tpv_auto/__init__.py during PyInstaller builds."""
+    clean_ver = (version or "").strip().lstrip("vV")
+    if not clean_ver:
+        yield
+        return
+    original_text = init_path.read_text(encoding="utf-8")
+    updated_text, count = re.subn(
+        r'__version__\s*=\s*"[^"]*"',
+        f'__version__ = "{clean_ver}"',
+        original_text,
+        count=1,
+    )
+    if count == 0:
+        raise ValueError(f"Could not locate __version__ assignment in {init_path}")
+    init_path.write_text(updated_text, encoding="utf-8")
+    try:
+        yield
+    finally:
+        init_path.write_text(original_text, encoding="utf-8")
 
 
 @contextlib.contextmanager
@@ -97,8 +121,9 @@ def get_onefile_pyinstaller_args(
     )
 
 
-def build_onefile(exe_stem: str = "CustomsHub-TPV") -> Path:
+def build_onefile(exe_stem: str = "CustomsHub-TPV", version: str | None = None) -> Path:
     proj = Path(__file__).resolve().parents[1]
+    init_file = proj / "src" / "tpv_auto" / "__init__.py"
     release_dir = proj / "dist" / "release"
     build_dir = proj / "build" / "onefile"
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -114,7 +139,8 @@ def build_onefile(exe_stem: str = "CustomsHub-TPV") -> Path:
         build_dir=build_dir,
         exe_stem=exe_stem,
     )
-    PyInstaller.__main__.run(args)
+    with stamp_package_version(init_file, version):
+        PyInstaller.__main__.run(args)
 
     if not exe_path.is_file():
         raise FileNotFoundError(f"Single-file build failed: {exe_path} was not created")
@@ -124,8 +150,9 @@ def build_onefile(exe_stem: str = "CustomsHub-TPV") -> Path:
     return exe_path
 
 
-def build() -> Path:
+def build(version: str | None = None) -> Path:
     proj = Path(__file__).resolve().parents[1]
+    init_file = proj / "src" / "tpv_auto" / "__init__.py"
     dist_dir = proj / "dist"
     build_dir = proj / "build"
     app_name = "PIONEER_TPV_Chung_Tu"
@@ -139,7 +166,7 @@ def build() -> Path:
         exe_stem=app_name,
         mode_flag="--onedir",
     )
-    with preserve_app_data_during_clean(target_out):
+    with stamp_package_version(init_file, version), preserve_app_data_during_clean(target_out):
         PyInstaller.__main__.run(args)
 
     exe_path = target_out / f"{app_name}.exe"
@@ -179,11 +206,16 @@ def main(argv: list[str] | None = None) -> int:
         default="CustomsHub-TPV",
         help="Tên file .exe đầu ra khi dùng --onefile",
     )
+    parser.add_argument(
+        "--version",
+        default="",
+        help="Số phiên bản nhúng vào gói .exe (ví dụ: 1.0.2)",
+    )
     parsed = parser.parse_args(argv)
     if parsed.onefile:
-        build_onefile(exe_stem=parsed.name)
+        build_onefile(exe_stem=parsed.name, version=parsed.version or None)
     else:
-        build()
+        build(version=parsed.version or None)
     return 0
 
 

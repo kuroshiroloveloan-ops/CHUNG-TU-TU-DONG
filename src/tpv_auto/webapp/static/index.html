@@ -40,9 +40,13 @@
         <span id="active-profile-badge" class="pill pill-profile" title="Hồ sơ khách hàng đang mở làm việc">
           Hồ sơ đang mở: <strong>PIONEER TPV</strong>
         </span>
+        <span id="version-badge" class="pill pill-neutral" title="Phiên bản phần mềm đang chạy trên máy">v1.0.1</span>
         <span id="catalog-badge" class="pill pill-neutral">Danh mục: đang tải...</span>
         <button type="button" id="btn-open-catalog" class="btn btn-secondary">
           Danh mục Mã hàng &amp; Đơn giá
+        </button>
+        <button type="button" id="btn-check-update" class="btn btn-update">
+          Kiểm tra &amp; Cập nhật bản mới
         </button>
       </div>
     </div>
@@ -955,6 +959,71 @@
           <button value="append" class="btn btn-secondary">Dùng làm + Cộng dồn PO mới</button>
           <button value="replace" class="btn btn-primary">Xác nhận thay Sổ gốc</button>
         </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal 6: Native In-App GitHub Auto-Updater Dialog -->
+  <dialog id="updater-dialog" class="dialog-confirm dialog-updater" closedby="any" aria-labelledby="updater-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <div>
+          <h1 id="updater-dialog-title" class="dialog-title">Kiểm tra &amp; Cập nhật bản mới</h1>
+          <p class="dialog-sub">Đồng bộ trực tiếp bản dựng mới nhất từ GitHub Releases</p>
+        </div>
+        <form method="dialog">
+          <button value="cancel" class="btn btn-secondary" aria-label="Đóng hộp thoại cập nhật">Đóng</button>
+        </form>
+      </div>
+      <div class="dialog-body">
+        <div class="updater-version-grid">
+          <div class="updater-ver-box">
+            <span class="updater-ver-label">Phiên bản trên máy</span>
+            <strong id="updater-cur-ver" class="updater-ver-value">v1.0.1</strong>
+          </div>
+          <div class="updater-ver-box">
+            <span class="updater-ver-label">Mới nhất trên GitHub</span>
+            <strong id="updater-latest-ver" class="updater-ver-value">Đang kiểm tra...</strong>
+          </div>
+        </div>
+
+        <div id="updater-status-box" class="updater-status-box" role="status" aria-live="polite">
+          Đang kết nối tới GitHub Releases để kiểm tra bản dựng mới nhất...
+        </div>
+
+        <progress id="updater-progress" class="updater-progress" hidden aria-label="Đang tải và nâng cấp ứng dụng"></progress>
+
+        <ul id="updater-guarantees" class="updater-guarantees" hidden>
+          <li>Giữ nguyên 100% <strong>Sổ Cái Tồn PO (FIFO)</strong>, danh mục mã hàng &amp; lịch sử chứng từ trên máy bạn.</li>
+          <li>Tự động kiểm tra mã toàn vẹn <code>SHA-256</code>, nâng cấp file <code>.exe</code> và khởi động lại ngay.</li>
+        </ul>
+
+        <details id="updater-token-details" class="updater-token-details">
+          <summary>Cài đặt Token truy cập (chỉ cần khi kho GitHub chuyển sang Private)</summary>
+          <div class="updater-token-body">
+            <label for="input-github-token">GitHub Read-only Personal Access Token:</label>
+            <div class="updater-token-row">
+              <input
+                type="password"
+                id="input-github-token"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="ghp_... hoặc github_pat_... (để trống nếu kho đang Public)"
+              >
+              <button type="button" id="btn-save-github-token" class="btn btn-secondary">Lưu &amp; Kiểm tra lại</button>
+            </div>
+            <p id="updater-token-hint" class="field-help">Token chỉ lưu cục bộ trong <code>app_data/updater_config.json</code> trên máy này.</p>
+          </div>
+        </details>
+
+        <div class="confirm-actions">
+          <form method="dialog">
+            <button value="cancel" id="btn-updater-cancel" class="btn btn-secondary" autofocus>Đóng</button>
+          </form>
+          <button type="button" id="btn-confirm-update" class="btn btn-primary" hidden>
+            Tải về &amp; Khởi động lại ngay
+          </button>
+        </div>
       </div>
     </div>
   </dialog>

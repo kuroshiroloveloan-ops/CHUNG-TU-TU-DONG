@@ -2,14 +2,14 @@ name: Build and Publish Single-File Windows EXE Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
   workflow_dispatch:
     inputs:
-      tag_name:
-        description: 'Version tag (e.g. v1.0.0)'
-        required: true
-        default: 'v1.0.0'
+      custom_version:
+        description: 'Optional version override (leave blank for automatic 1.0.<run_number>)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -20,6 +20,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Determine Release Version
+        id: ver
+        shell: pwsh
+        env:
+          INPUT_VER: ${{ github.event.inputs.custom_version }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          $v = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_VER)) { $env:INPUT_VER.Trim().TrimStart('v','V') } else { "1.0.$($env:RUN_NUM)" }
+          $tag = "v$v"
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag"   | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release version: $v (tag: $tag)"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
@@ -35,28 +48,28 @@ jobs:
         run: |
           uv run --python 3.12 pytest -v
 
-      - name: Build single-file CustomsHub-TPV.exe
+      - name: Build single-file CustomsHub-TPV.exe with stamped version
         shell: pwsh
+        env:
+          BUILD_VER: ${{ steps.ver.outputs.version }}
         run: |
-          uv run --python 3.12 python scripts/build_desktop_exe.py --onefile --name CustomsHub-TPV
+          uv run --python 3.12 python scripts/build_desktop_exe.py --onefile --name CustomsHub-TPV --version $env:BUILD_VER
           $exe = Get-Item .\dist\release\CustomsHub-TPV.exe
           if ($exe.Length -lt 15MB) {
             throw "Unexpectedly small executable size: $($exe.Length) bytes"
           }
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
-          Write-Host ("Built single-file EXE: " + $exe.FullName + " (" + [math]::Round($exe.Length / 1MB, 2) + " MB) SHA256=" + $hash)
+          Write-Host ("Built single-file EXE ($env:BUILD_VER): " + $exe.FullName + " (" + [math]::Round($exe.Length / 1MB, 2) + " MB) SHA256=" + $hash)
 
-      - name: Publish GitHub Release with Single-File EXE Asset
+      - name: Publish Automatic GitHub Release (Latest)
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          REL_TAG: ${{ steps.ver.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) { $env:INPUT_TAG.Trim() } else { $env:REF_NAME.Trim() }
-          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
-
+          $tag = $env:REL_TAG.Trim()
           $exePath = ".\dist\release\CustomsHub-TPV.exe"
           $exeSizeMb = [math]::Round((Get-Item $exePath).Length / 1MB, 2)
           $exeSha256 = (Get-FileHash $exePath -Algorithm SHA256).Hash
@@ -64,12 +77,15 @@ jobs:
           $title = "CustomsHub — Chứng Từ Xuất Hàng PIONEER TPV $tag (1 File .EXE Duy Nhất)"
           $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
           $notesLines = @(
-            "## CustomsHub — Hệ Thống Chứng Từ Xuất Hàng PIONEER TPV ($tag)",
+            "## CustomsHub — Hệ Thống Chứng Từ Xuất Hàng PIONEER TPV ($tag) — Bản tự động xuất bản mới nhất từ nhánh `main`",
             "",
             "### Tải về & Chạy ngay (1 file `.exe` duy nhất — không cần cài thêm Python hay thư viện):",
             "- **`CustomsHub-TPV.exe`** (`$exeSizeMb MB`): Tải 1 file duy nhất này về máy Windows 10/11 và **nhấp đúp mở là chạy ngay lập tức** (đã đóng gói sẵn Python 3.12 + FastAPI + Giao diện WebView2 + Icon + Phôi chứng từ chuẩn).",
-            "- Dữ liệu **Sổ Cái Tồn PO (`po_ledger`)** và lịch sử các lô chứng từ (`jobs`) tự động lưu tại thư mục `app_data/` nằm ngay cạnh file `CustomsHub-TPV.exe`.",
+            "- Dữ liệu **Sổ Cái Tồn PO (`po_ledger`)**, danh mục mã hàng và lịch sử các lô chứng từ (`jobs`) tự động lưu tại thư mục `app_data/` nằm ngay cạnh file `CustomsHub-TPV.exe`.",
             "- *Lưu ý:* Máy tính xuất chứng từ cần có sẵn **Microsoft Excel** hoặc **WPS Office** để tính toán công thức workbook và xuất PDF đóng dấu.",
+            "",
+            "### Cập nhật tự động 1-click cho máy đã tải từ trước:",
+            "- Trên các máy đã mở phần mềm từ trước, chỉ cần bấm nút màu xanh dương **\"Kiểm tra & Cập nhật bản mới\"** ở góc trên bên phải là ứng dụng tự tải bản `$tag` này về xác thực `SHA-256`, nâng cấp và tự khởi động lại ngay (giữ nguyên 100% Sổ Cái Tồn PO & lịch sử chứng từ).",
             "",
             "### Tính năng tích hợp:",
             "- **Tác vụ 1 — Làm bộ chứng từ tờ khai xuất hàng:** Tự động trừ lùi Sổ Cái Tồn PO theo FIFO, tách bộ `-1` (Lô B) / `-2` (Lô V), đóng dấu PDF (`175pt`), căn chỉnh định dạng chuẩn (`dd.mmm`, phóng `55%`, font chữ ký chuẩn `16pt`/`30pt`) và đóng gói trọn bộ `.zip`.",
@@ -85,11 +101,11 @@ jobs:
           if ($LASTEXITCODE -eq 0) { $exists = $true }
 
           if ($exists) {
-            & gh release edit $tag --title $title --notes-file $notesFile
+            & gh release edit $tag --title $title --notes-file $notesFile --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
             & gh release upload $tag $exePath --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
           } else {
-            & gh release create $tag $exePath --title $title --notes-file $notesFile
+            & gh release create $tag $exePath --target $env:TARGET_SHA --title $title --notes-file $notesFile --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
           }
