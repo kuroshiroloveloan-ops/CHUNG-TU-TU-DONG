@@ -42,6 +42,7 @@ def pytest_collection_modifyitems(config, items):
             r"D:\TPV" in fn_src
             or "D:/TPV" in fn_src
             or "_REAL_28DEC" in fn_src
+            or "_REAL_29DEC" in fn_src
             or ("_copy_po_2026" in fn_src and r"D:\TPV" in mod_src)
             or ("isolated_day29" in fn_src and r"D:\TPV" in mod_src)
         )

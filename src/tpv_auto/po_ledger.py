@@ -12,6 +12,7 @@ from openpyxl.utils import get_column_letter
 
 from tpv_auto.fifo_po import _extract_raw_month_day_year, _resolve_block_dates, _to_int
 from tpv_auto.models import MasterItem
+from tpv_auto.xlsx_preserve import load_workbook_preserving_row_heights
 
 ACTIVE_XLSX_NAME = "active_po_balance.xlsx"
 META_JSON_NAME = "ledger_meta.json"
@@ -393,7 +394,7 @@ def _build_canonical_loc_po_workbook(cu_rows: list[dict], dst_xlsx: Path) -> dic
 
 
 def _normalize_loc_po_current_balance_in_place(xlsx_path: Path) -> None:
-    wb = openpyxl.load_workbook(xlsx_path, data_only=False)
+    wb = load_workbook_preserving_row_heights(xlsx_path, data_only=False)
     wb_val = openpyxl.load_workbook(xlsx_path, data_only=True)
     try:
         ws = wb["LỌC PO"]
@@ -683,7 +684,7 @@ def _insert_po_rows_fifo(
     active_xlsx: Path,
     incoming_rows: list[dict],
 ) -> tuple[list[dict], list[str]]:
-    wb = openpyxl.load_workbook(active_xlsx, data_only=False)
+    wb = load_workbook_preserving_row_heights(active_xlsx, data_only=False)
     wb_val = openpyxl.load_workbook(active_xlsx, data_only=True)
     try:
         ws = wb["LỌC PO"]
@@ -870,7 +871,7 @@ def manual_edit_po_balance(
     target_po = _norm_po_num(po_num)
     target_item = item.strip()
 
-    wb = openpyxl.load_workbook(active_xlsx, data_only=False)
+    wb = load_workbook_preserving_row_heights(active_xlsx, data_only=False)
     wb_val = openpyxl.load_workbook(active_xlsx, data_only=True)
     try:
         ws = wb["LỌC PO"]

@@ -40,6 +40,19 @@ const state = {
   lctSelectedJobId: null,
   lctLastJobId: null,
   lctBusy: false,
+  lctSourceLocal: null,
+  lctTruckCount: 1,
+  lctActiveTruckIndex: 0,
+  lctTruckRows: [
+    { truck_info: "", pallets: "" },
+    { truck_info: "", pallets: "" },
+  ],
+  lctSourcePallets: null,
+  lctInspectSeq: 0,
+  nativeFileDialog: false,
+  pickerBusy: false,
+  warehouseLocal: null,
+  scheduleLocal: null,
 };
 
 // Core DOM Elements
@@ -78,7 +91,19 @@ const selectListCtJob = document.getElementById("select-list-ct-job");
 const lctJobTruckNote = document.getElementById("lct-job-truck-note");
 const lctNoJobsHint = document.getElementById("lct-no-jobs-hint");
 const fileListCtSource = document.getElementById("file-list-ct-source");
+const btnPickLctSource = document.getElementById("btn-pick-lct-source");
+const btnClearLctSource = document.getElementById("btn-clear-lct-source");
 const nameListCtSource = document.getElementById("name-list-ct-source");
+const selectLctTruckCount = document.getElementById("select-lct-truck-count");
+const btnLctAddTruck = document.getElementById("btn-lct-add-truck");
+const lctSingleTruckWrap = document.getElementById("lct-single-truck-wrap");
+const lctMultiTruckWrap = document.getElementById("lct-multi-truck-wrap");
+const lctPalletSourceInfo = document.getElementById("lct-pallet-source-info");
+const lctPalletCoverageBadge = document.getElementById("lct-pallet-coverage-badge");
+const lctPalletChipsWrap = document.getElementById("lct-pallet-chips-wrap");
+const lctActiveTruckChipHint = document.getElementById("lct-active-truck-chip-hint");
+const lctPalletChipsGrid = document.getElementById("lct-pallet-chips-grid");
+const lctMultiTruckRows = document.getElementById("lct-multi-truck-rows");
 const inputTruckInfo = document.getElementById("input-truck-info");
 const btnGenerateListCt = document.getElementById("btn-generate-list-ct");
 const listCtStatusBox = document.getElementById("list-ct-status-box");
@@ -247,6 +272,13 @@ function showError(payload) {
   } else if (code === "SCHEDULE_DATE_NOT_FOUND" && payload?.details?.available_dates?.length) {
     titleEl.textContent = "Ngày giao hàng đang chọn không khớp với các cột ngày trong Lịch giao";
     renderScheduleDatePills(payload.details.available_dates);
+  } else if (code === "FILE_CHANGED_ON_DISK") {
+    titleEl.textContent = "Tệp Excel vừa được chỉnh sửa & lưu lại sau khi chọn";
+    if (typeof payload?.onReselect === "function") {
+      const lbl = payload.fileName ? `Chọn lại tệp "${esc(payload.fileName)}" ngay` : "Chọn lại tệp ngay";
+      detailsEl.innerHTML = `<button type="button" id="btn-err-reselect-file" class="btn btn-primary">${lbl}</button>`;
+      document.getElementById("btn-err-reselect-file").addEventListener("click", () => payload.onReselect());
+    }
   } else {
     titleEl.textContent = "Không thể xử lý hồ sơ đầu vào";
   }
@@ -623,16 +655,82 @@ document.getElementById("link-po-export").addEventListener("click", (e) => {
   }
 });
 
-function triggerInitPoPicker() {
+async function pickDesktopExcelFile(slot) {
+  if (!state.nativeFileDialog || state.pickerBusy) return null;
+  state.pickerBusy = true;
+  try {
+    const fd = new FormData();
+    fd.append("slot", slot);
+    const res = await fetch("/api/desktop/pick-file", { method: "POST", body: fd });
+    if (res.status === 404) {
+      state.nativeFileDialog = false;
+      return null;
+    }
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      return { error: data.message || "Không thể mở tệp đã chọn." };
+    }
+    return data;
+  } catch {
+    return null;
+  } finally {
+    state.pickerBusy = false;
+  }
+}
+
+async function materializeUploadFile(file, fieldLabel, onReselect = null) {
+  try {
+    const buf = await file.arrayBuffer();
+    return new File([buf], file.name, {
+      type: file.type || "application/octet-stream",
+      lastModified: file.lastModified,
+    });
+  } catch {
+    const err = new Error(
+      `Tệp "${file.name}" (${fieldLabel}) vừa được chỉnh sửa hoặc lưu lại trong Excel / WPS sau khi đã chọn vào ứng dụng. Vui lòng bấm chọn lại tệp để nạp dữ liệu mới nhất.`
+    );
+    err.errorCode = "FILE_CHANGED_ON_DISK";
+    err.fileName = file.name;
+    err.fieldLabel = fieldLabel;
+    err.onReselect = onReselect;
+    throw err;
+  }
+}
+
+async function triggerInitPoPicker() {
+  if (state.nativeFileDialog) {
+    const picked = await pickDesktopExcelFile("po_init");
+    if (picked) {
+      if (!picked.cancelled && !picked.error) {
+        await uploadPoInitSource({ token: picked.token, name: picked.name });
+      } else if (picked.error) {
+        await openPoLedgerDialog();
+        showPoFeedback(picked.error, true);
+      }
+      return;
+    }
+  }
   inputPoInitFile.value = "";
   inputPoInitFile.click();
 }
 
-function triggerAppendPoPicker() {
+async function triggerAppendPoPicker() {
   if (!state.poLedger?.initialized) {
     openPoLedgerDialog();
     showPoFeedback("Vui lòng bấm 'Tải file lên (Sổ gốc)' để nạp bảng tồn PO ban đầu trước khi cộng dồn PO mới.", true);
     return;
+  }
+  if (state.nativeFileDialog) {
+    const picked = await pickDesktopExcelFile("po_append");
+    if (picked) {
+      if (!picked.cancelled && !picked.error) {
+        await uploadPoAppendSource({ token: picked.token, name: picked.name });
+      } else if (picked.error) {
+        await openPoLedgerDialog();
+        showPoFeedback(picked.error, true);
+      }
+      return;
+    }
   }
   inputPoAppendFile.value = "";
   inputPoAppendFile.click();
@@ -664,12 +762,16 @@ document.getElementById("btn-close-manual-add").addEventListener("click", () => 
   document.getElementById("panel-po-manual-add").hidden = true;
 });
 
-async function uploadPoAppendFile(f) {
-  if (!f || state.poBusy) return;
+async function uploadPoAppendSource(src) {
+  if (!src || state.poBusy) return;
   state.poBusy = true;
   try {
     const fd = new FormData();
-    fd.append("file", f);
+    if (src.token) {
+      fd.append("file_token", src.token);
+    } else if (src.file) {
+      fd.append("file", await materializeUploadFile(src.file, "File PO mới"));
+    }
     const res = await fetch("/api/po-ledger/append-new", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -682,34 +784,43 @@ async function uploadPoAppendFile(f) {
     await loadPoLedger();
     if (!poLedgerDialog.open) poLedgerDialog.showModal();
     showPoFeedback(
-      `Cộng dồn thành công từ "${f.name}": Thêm nối tiếp ${fmtInt(data.added_count)} PO mới (+${fmtInt(data.added_total_pcs)} pcs), tự bỏ qua ${fmtInt(data.skipped_existing_count)} PO đã tồn tại.`
+      `Cộng dồn thành công từ "${src.name}": Thêm nối tiếp ${fmtInt(data.added_count)} PO mới (+${fmtInt(data.added_total_pcs)} pcs), tự bỏ qua ${fmtInt(data.skipped_existing_count)} PO đã tồn tại.`
     );
   } catch (err) {
     if (!poLedgerDialog.open) poLedgerDialog.showModal();
-    showPoFeedback(`Lỗi kết nối khi cộng dồn PO mới: ${err.message}`, true);
+    showPoFeedback(`Lỗi khi cộng dồn PO mới: ${err.message}`, true);
   } finally {
     state.poBusy = false;
   }
 }
 
-async function uploadPoInitFile(f) {
-  if (!f || state.poBusy) return;
+async function uploadPoAppendFile(f) {
+  if (!f) return;
+  await uploadPoAppendSource({ file: f, name: f.name });
+}
+
+async function uploadPoInitSource(src) {
+  if (!src || state.poBusy) return;
   if (state.poLedger?.initialized) {
-    const choice = await askPoReplaceConfirmation(f.name);
+    const choice = await askPoReplaceConfirmation(src.name);
     if (choice === "cancel") {
       inputPoInitFile.value = "";
       return;
     }
     if (choice === "append") {
       inputPoInitFile.value = "";
-      await uploadPoAppendFile(f);
+      await uploadPoAppendSource(src);
       return;
     }
   }
   state.poBusy = true;
   try {
     const fd = new FormData();
-    fd.append("file", f);
+    if (src.token) {
+      fd.append("file_token", src.token);
+    } else if (src.file) {
+      fd.append("file", await materializeUploadFile(src.file, "File Sổ Tồn PO gốc"));
+    }
     const res = await fetch("/api/po-ledger/init", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -722,15 +833,20 @@ async function uploadPoInitFile(f) {
     await loadPoLedger();
     if (!poLedgerDialog.open) poLedgerDialog.showModal();
     showPoFeedback(
-      `Đã nạp Sổ Tồn PO gốc "${f.name}": ${fmtInt(data.open_po_rows)} PO đang mở (${fmtInt(data.total_remaining_pcs)} pcs).`
+      `Đã nạp Sổ Tồn PO gốc "${src.name}": ${fmtInt(data.open_po_rows)} PO đang mở (${fmtInt(data.total_remaining_pcs)} pcs).`
     );
   } catch (err) {
     await openPoLedgerDialog();
-    showPoFeedback(`Lỗi kết nối khi nạp Sổ Tồn PO: ${err.message}`, true);
+    showPoFeedback(`Lỗi khi nạp Sổ Tồn PO: ${err.message}`, true);
   } finally {
     state.poBusy = false;
     inputPoInitFile.value = "";
   }
+}
+
+async function uploadPoInitFile(f) {
+  if (!f) return;
+  await uploadPoInitSource({ file: f, name: f.name });
 }
 
 inputPoInitFile.addEventListener("change", () => {
@@ -853,7 +969,7 @@ document.getElementById("form-po-reconcile").addEventListener("submit", async (e
   runBtn.disabled = true;
   try {
     const fd = new FormData();
-    fd.append("file", f);
+    fd.append("file", await materializeUploadFile(f, "File PO Balance khách gửi"));
     fd.append("cutoff_date", cutoff);
     const res = await fetch("/api/po-ledger/reconcile", { method: "POST", body: fd });
     const data = await res.json();
@@ -976,8 +1092,26 @@ wireSlotCardDragDrop("slot-po", (files) => {
 });
 
 // --- File 2: Warehouse ---
-document.getElementById("btn-upload-warehouse").addEventListener("click", () => fileWh.click());
-document.getElementById("btn-modal-upload-wh").addEventListener("click", () => fileWh.click());
+async function triggerWarehousePicker() {
+  if (state.nativeFileDialog) {
+    const picked = await pickDesktopExcelFile("warehouse");
+    if (picked) {
+      if (!picked.cancelled && !picked.error) {
+        fileWh.value = "";
+        state.warehouseLocal = { token: picked.token, name: picked.name, size: picked.size };
+        await handleWarehouseFileChange();
+      } else if (picked.error) {
+        showError({ error_code: "MISSING_SOURCE", message: picked.error });
+      }
+      return;
+    }
+  }
+  fileWh.value = "";
+  fileWh.click();
+}
+
+document.getElementById("btn-upload-warehouse").addEventListener("click", triggerWarehousePicker);
+document.getElementById("btn-modal-upload-wh").addEventListener("click", triggerWarehousePicker);
 document.getElementById("btn-inspect-warehouse").addEventListener("click", () => {
   renderWarehouseModal();
   warehouseDialog.showModal();
@@ -993,22 +1127,30 @@ async function handleWarehouseFileChange() {
   const slot = document.getElementById("slot-warehouse");
   const nameSpan = document.getElementById("name-warehouse");
   const metaEl = document.getElementById("meta-warehouse");
-  const f = fileWh.files?.[0];
+  const f = fileWh.files?.[0] || null;
+  const localWh = f ? null : state.warehouseLocal;
+  if (f) state.warehouseLocal = null;
   state.warehouseDetail = null;
   metaEl.hidden = true;
 
-  if (!f) {
+  if (!f && !localWh) {
     slot.classList.remove("has-file");
     nameSpan.textContent = "Chưa chọn file";
     renderWarehouseModal();
     return;
   }
-  nameSpan.textContent = `${f.name} (${fmtBytes(f.size)})`;
+  const dispName = localWh ? localWh.name : f.name;
+  const dispSize = localWh ? localWh.size : f.size;
+  nameSpan.textContent = `${dispName} (${fmtBytes(dispSize)})`;
 
-  const fd = new FormData();
-  fd.append("kind", "warehouse");
-  fd.append("file", f);
   try {
+    const fd = new FormData();
+    fd.append("kind", "warehouse");
+    if (localWh) {
+      fd.append("file_token", localWh.token);
+    } else {
+      fd.append("file", await materializeUploadFile(f, "File 2 — Kho đóng gói", triggerWarehousePicker));
+    }
     const res = await fetch("/api/inspect-file", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -1027,14 +1169,26 @@ async function handleWarehouseFileChange() {
       highlightActiveDatePill();
     }
     renderWarehouseModal();
-  } catch {
+  } catch (err) {
     slot.classList.remove("has-file");
     renderWarehouseModal();
+    if (err?.errorCode === "FILE_CHANGED_ON_DISK") {
+      showError({
+        error_code: err.errorCode,
+        message: err.message,
+        fileName: err.fileName,
+        onReselect: err.onReselect,
+      });
+    }
   }
 }
 
-fileWh.addEventListener("change", handleWarehouseFileChange);
+fileWh.addEventListener("change", () => {
+  state.warehouseLocal = null;
+  handleWarehouseFileChange();
+});
 wireSlotCardDragDrop("slot-warehouse", (files) => {
+  state.warehouseLocal = null;
   fileWh.files = files;
   handleWarehouseFileChange();
 });
@@ -1100,8 +1254,26 @@ function renderWarehouseModal() {
 }
 
 // --- File 3: Schedule / Hang Xuat ---
-document.getElementById("btn-upload-schedule").addEventListener("click", () => fileSc.click());
-document.getElementById("btn-modal-upload-sc").addEventListener("click", () => fileSc.click());
+async function triggerSchedulePicker() {
+  if (state.nativeFileDialog) {
+    const picked = await pickDesktopExcelFile("schedule");
+    if (picked) {
+      if (!picked.cancelled && !picked.error) {
+        fileSc.value = "";
+        state.scheduleLocal = { token: picked.token, name: picked.name, size: picked.size };
+        await handleScheduleFileChange();
+      } else if (picked.error) {
+        showError({ error_code: "MISSING_SOURCE", message: picked.error });
+      }
+      return;
+    }
+  }
+  fileSc.value = "";
+  fileSc.click();
+}
+
+document.getElementById("btn-upload-schedule").addEventListener("click", triggerSchedulePicker);
+document.getElementById("btn-modal-upload-sc").addEventListener("click", triggerSchedulePicker);
 document.getElementById("btn-inspect-schedule").addEventListener("click", () => {
   renderScheduleModal();
   scheduleDialog.showModal();
@@ -1111,6 +1283,7 @@ document.getElementById("btn-view-schedule-sm").addEventListener("click", () => 
   scheduleDialog.showModal();
 });
 document.getElementById("btn-clear-schedule").addEventListener("click", () => {
+  state.scheduleLocal = null;
   fileSc.value = "";
   handleScheduleFileChange();
 });
@@ -1122,11 +1295,13 @@ async function handleScheduleFileChange() {
   const slot = document.getElementById("slot-schedule");
   const nameSpan = document.getElementById("name-schedule");
   const clearBtn = document.getElementById("btn-clear-schedule");
-  const f = fileSc.files?.[0];
+  const f = fileSc.files?.[0] || null;
+  const localSc = f ? null : state.scheduleLocal;
+  if (f) state.scheduleLocal = null;
   state.scheduleDetail = null;
   renderScheduleDatePills([]);
 
-  if (!f) {
+  if (!f && !localSc) {
     slot.classList.remove("has-file");
     nameSpan.textContent = "Chưa chọn file (tùy chọn)";
     clearBtn.hidden = true;
@@ -1134,12 +1309,18 @@ async function handleScheduleFileChange() {
     return;
   }
   clearBtn.hidden = false;
-  nameSpan.textContent = `${f.name} (${fmtBytes(f.size)})`;
+  const dispName = localSc ? localSc.name : f.name;
+  const dispSize = localSc ? localSc.size : f.size;
+  nameSpan.textContent = `${dispName} (${fmtBytes(dispSize)})`;
 
-  const fd = new FormData();
-  fd.append("kind", "schedule");
-  fd.append("file", f);
   try {
+    const fd = new FormData();
+    fd.append("kind", "schedule");
+    if (localSc) {
+      fd.append("file_token", localSc.token);
+    } else {
+      fd.append("file", await materializeUploadFile(f, "File 3 — Lịch giao / Hàng xuất", triggerSchedulePicker));
+    }
     const res = await fetch("/api/inspect-file", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -1152,14 +1333,26 @@ async function handleScheduleFileChange() {
     state.scheduleDetail = data;
     renderScheduleDatePills(data.available_dates || []);
     renderScheduleModal();
-  } catch {
+  } catch (err) {
     slot.classList.remove("has-file");
     renderScheduleModal();
+    if (err?.errorCode === "FILE_CHANGED_ON_DISK") {
+      showError({
+        error_code: err.errorCode,
+        message: err.message,
+        fileName: err.fileName,
+        onReselect: err.onReselect,
+      });
+    }
   }
 }
 
-fileSc.addEventListener("change", handleScheduleFileChange);
+fileSc.addEventListener("change", () => {
+  state.scheduleLocal = null;
+  handleScheduleFileChange();
+});
 wireSlotCardDragDrop("slot-schedule", (files) => {
+  state.scheduleLocal = null;
   fileSc.files = files;
   handleScheduleFileChange();
 });
@@ -1323,7 +1516,7 @@ function validateRequiredInputs() {
     document.getElementById("slot-po").scrollIntoView({ behavior: "smooth" });
     return false;
   }
-  if (!fileWh.files?.length) {
+  if (!state.warehouseLocal && !fileWh.files?.length) {
     showError({
       error_code: "THIẾU FILE 2",
       message: "Vui lòng bấm 'Tải file lên' ở Ô File 2 để chọn file Chi tiết đóng gói xuất hàng của Kho (.xlsm / .xlsx).",
@@ -1337,6 +1530,45 @@ function validateRequiredInputs() {
     return false;
   }
   return true;
+}
+
+async function buildGeneratorFormData() {
+  const fd = new FormData();
+  fd.append("delivery_date", inputDeliveryDate.value);
+  if (inputDocDate.value) {
+    fd.append("doc_date", inputDocDate.value);
+  }
+
+  if (state.warehouseLocal) {
+    fd.append("warehouse_token", state.warehouseLocal.token);
+  } else if (fileWh.files?.[0]) {
+    fd.append(
+      "warehouse",
+      await materializeUploadFile(fileWh.files[0], "File 2 — Kho đóng gói", triggerWarehousePicker)
+    );
+  }
+
+  if (state.scheduleLocal) {
+    fd.append("schedule_token", state.scheduleLocal.token);
+  } else if (fileSc.files?.[0]) {
+    fd.append(
+      "schedule",
+      await materializeUploadFile(fileSc.files[0], "File 3 — Lịch giao / Hàng xuất", triggerSchedulePicker)
+    );
+  }
+
+  const fileTh = document.getElementById("file-tong-hop");
+  if (fileTh?.files?.[0]) {
+    fd.append(
+      "tong_hop",
+      await materializeUploadFile(fileTh.files[0], "File Tổng hợp mẫu", () => {
+        fileTh.value = "";
+        fileTh.click();
+      })
+    );
+  }
+
+  return fd;
 }
 
 function renderPreviewTables(data) {
@@ -1503,7 +1735,7 @@ form.addEventListener("submit", async (e) => {
 
   setBusy(true, "Đang đối chiếu số lượng Lịch giao – Kho và mô phỏng cắt PO FIFO trên Sổ Cái...");
   try {
-    const fd = new FormData(form);
+    const fd = await buildGeneratorFormData();
     const res = await fetch("/api/preview", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -1513,7 +1745,16 @@ form.addEventListener("submit", async (e) => {
     renderPreviewTables(data);
     selectTab(document.getElementById("tab-parts"), false);
   } catch (err) {
-    showError({ error_code: "NETWORK", message: `Lỗi kết nối tới máy chủ ứng dụng: ${err.message}` });
+    if (err?.errorCode === "FILE_CHANGED_ON_DISK") {
+      showError({
+        error_code: err.errorCode,
+        message: err.message,
+        fileName: err.fileName,
+        onReselect: err.onReselect,
+      });
+    } else {
+      showError({ error_code: "NETWORK", message: `Lỗi kết nối tới máy chủ ứng dụng: ${err.message}` });
+    }
   } finally {
     setBusy(false);
   }
@@ -1529,7 +1770,7 @@ btnGenerate.addEventListener("click", async () => {
     "Đang dựng bộ Excel (Tổng hợp, XNK, Khách hàng), trừ lùi Sổ Tồn PO, đóng dấu Yokewin qua WPS và xuất PDF (~15–25 giây)..."
   );
   try {
-    const fd = new FormData(form);
+    const fd = await buildGeneratorFormData();
     const res = await fetch("/api/generate", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -1541,7 +1782,16 @@ btnGenerate.addEventListener("click", async () => {
     renderDownloadCenter(data);
     await Promise.all([loadPoLedger(), loadRecentJobs()]);
   } catch (err) {
-    showError({ error_code: "NETWORK", message: `Lỗi khi tạo bộ chứng từ: ${err.message}` });
+    if (err?.errorCode === "FILE_CHANGED_ON_DISK") {
+      showError({
+        error_code: err.errorCode,
+        message: err.message,
+        fileName: err.fileName,
+        onReselect: err.onReselect,
+      });
+    } else {
+      showError({ error_code: "NETWORK", message: `Lỗi khi tạo bộ chứng từ: ${err.message}` });
+    }
   } finally {
     setBusy(false);
   }
@@ -1550,6 +1800,8 @@ btnGenerate.addEventListener("click", async () => {
 btnReset.addEventListener("click", () => {
   form.reset();
   inputDocDate.value = localTodayIso();
+  state.warehouseLocal = null;
+  state.scheduleLocal = null;
   state.warehouseDetail = null;
   state.scheduleDetail = null;
   state.currentPdfUrl = null;
@@ -1586,6 +1838,585 @@ function clearLctError() {
   inputTruckInfo.removeAttribute("aria-invalid");
   selectListCtJob.removeAttribute("aria-invalid");
   fileListCtSource.removeAttribute("aria-invalid");
+  lctMultiTruckRows?.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
+}
+
+function parsePalletSpecJs(rawSpec) {
+  const cleaned = String(rawSpec ?? "").trim();
+  if (!cleaned) {
+    return { pallets: [], error: "" };
+  }
+  let normalized = cleaned.replace(/\b(?:pallets?|pl|p)\s*(?=\d)/gi, "");
+  normalized = normalized.replace(/\s*(\.\.|[-–—~])\s*/g, "$1");
+  const tokens = normalized.trim().split(/[\s+,;/]+/).filter(Boolean);
+  const seen = new Set();
+  for (const tok of tokens) {
+    if (/^\d+$/.test(tok)) {
+      const n = Number(tok);
+      if (n <= 0) return { pallets: [], error: `Số Pallet '${tok}' phải > 0` };
+      if (seen.has(n)) return { pallets: [], error: `Trùng Pallet ${n}` };
+      seen.add(n);
+      continue;
+    }
+    const m = tok.match(/^(\d+)(?:\.\.|[-–—~])(\d+)$/);
+    if (!m) {
+      return { pallets: [], error: `Ký hiệu '${tok}' không hợp lệ` };
+    }
+    const start = Number(m[1]);
+    const end = Number(m[2]);
+    if (start <= 0 || end <= 0 || start > end) {
+      return { pallets: [], error: `Khoảng '${tok}' không hợp lệ` };
+    }
+    if (end - start > 500) {
+      return { pallets: [], error: `Khoảng '${tok}' quá lớn` };
+    }
+    for (let n = start; n <= end; n += 1) {
+      if (seen.has(n)) return { pallets: [], error: `Trùng Pallet ${n}` };
+      seen.add(n);
+    }
+  }
+  return { pallets: Array.from(seen).sort((a, b) => a - b), error: "" };
+}
+
+function formatCompactPalletRanges(nums) {
+  const sorted = Array.from(new Set((nums || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))).sort(
+    (a, b) => a - b
+  );
+  if (!sorted.length) return "";
+  const parts = [];
+  let runStart = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const cur = sorted[i];
+    if (cur === prev + 1) {
+      prev = cur;
+    } else {
+      parts.push(runStart === prev ? `${runStart}` : runStart + 1 === prev ? `${runStart}, ${prev}` : `${runStart}-${prev}`);
+      runStart = cur;
+      prev = cur;
+    }
+  }
+  parts.push(runStart === prev ? `${runStart}` : runStart + 1 === prev ? `${runStart}, ${prev}` : `${runStart}-${prev}`);
+  return parts.join(", ");
+}
+
+function cleanDriverCandidateJs(raw) {
+  let s = String(raw || "")
+    .replace(/[:\\/?*[\]']+/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[-–—.,;:/\s]+|[-–—.,;:/\s]+$/g, "");
+  if (!s) return "";
+  if (s.length <= 12) return s;
+  const words = s.split(" ");
+  const last = words[words.length - 1];
+  return last && last.length <= 12 ? last : s.slice(0, 12).trim();
+}
+
+function extractDriverShortNameJs(truckInfo, fallbackIdx = 1) {
+  const text = String(truckInfo || "").trim();
+  if (!text) return `Xe ${fallbackIdx}`;
+  const hon = text.match(/\b(?:Mr|Mrs|Ms|Miss|Anh|Chị|Chi|Bác|Bac|Chú|Chu)\.?\s+(.+)$/i);
+  if (hon) {
+    const c = cleanDriverCandidateJs(hon[1]);
+    if (c) return c;
+  }
+  const withoutPlate = text
+    .replace(/^\s*\d{2}[A-Z]{1,2}\d?(?:[-.\s]+\d{3,5})(?:[.\s]+\d{2})?\b[-–—:;/,\s]*/i, "")
+    .trim();
+  if (withoutPlate && withoutPlate !== text) {
+    const c = cleanDriverCandidateJs(withoutPlate);
+    if (c) return c;
+  }
+  return cleanDriverCandidateJs(text) || `Xe ${fallbackIdx}`;
+}
+
+function resolveUniqueDriverNamesJs(truckInfos) {
+  const raw = truckInfos.map((info, i) => extractDriverShortNameJs(info, i + 1));
+  const counts = new Map();
+  for (const r of raw) {
+    const k = r.toLowerCase();
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  const occ = new Map();
+  const used = new Set();
+  return raw.map((name) => {
+    const k = name.toLowerCase();
+    if (counts.get(k) === 1 && !used.has(k)) {
+      used.add(k);
+      return name;
+    }
+    let n = (occ.get(k) || 0) + 1;
+    occ.set(k, n);
+    const base = name.slice(0, 10).trimEnd();
+    let cand = `${base} ${n}`;
+    while (used.has(cand.toLowerCase())) {
+      n += 1;
+      cand = `${base} ${n}`;
+    }
+    used.add(cand.toLowerCase());
+    return cand;
+  });
+}
+
+function ensureTruckRowsCapacity(count) {
+  while (state.lctTruckRows.length < count) {
+    state.lctTruckRows.push({ truck_info: "", pallets: "" });
+  }
+}
+
+function setLctTruckCount(rawCount, { skipInspect = false } = {}) {
+  const next = Math.max(1, Math.min(10, Number(rawCount) || 1));
+  const prev = state.lctTruckCount;
+  if (prev === 1 && next >= 2) {
+    ensureTruckRowsCapacity(next);
+    const singleVal = inputTruckInfo.value.trim();
+    if (singleVal && !/^\d+\s+xe:/i.test(singleVal) && !state.lctTruckRows[0].truck_info.trim()) {
+      state.lctTruckRows[0].truck_info = inputTruckInfo.value;
+    }
+  } else {
+    ensureTruckRowsCapacity(next);
+  }
+  state.lctTruckCount = next;
+  if (state.lctActiveTruckIndex >= next) {
+    state.lctActiveTruckIndex = Math.max(0, next - 1);
+  }
+
+  if (selectLctTruckCount) {
+    if (!selectLctTruckCount.querySelector(`option[value="${next}"]`)) {
+      const opt = document.createElement("option");
+      opt.value = String(next);
+      opt.textContent = `${next} xe`;
+      selectLctTruckCount.appendChild(opt);
+    }
+    selectLctTruckCount.value = String(next);
+  }
+  document.querySelectorAll("#lct-truck-count-pills .lct-count-pill").forEach((btn) => {
+    const active = Number(btn.dataset.truckCount) === next;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+
+  const isMulti = next >= 2;
+  if (lctSingleTruckWrap) lctSingleTruckWrap.hidden = isMulti;
+  if (lctMultiTruckWrap) lctMultiTruckWrap.hidden = !isMulti;
+  inputTruckInfo.required = !isMulti;
+
+  if (isMulti) {
+    renderLctMultiTruckRows();
+    refreshLctPalletCoverageUi();
+    if (!skipInspect && !state.lctSourcePallets) {
+      inspectCurrentLctSourcePallets({ applySavedTrucks: false });
+    }
+  }
+}
+
+function setActiveLctTruckIndex(idx) {
+  const clamped = Math.max(0, Math.min(state.lctTruckCount - 1, Number(idx) || 0));
+  state.lctActiveTruckIndex = clamped;
+  lctMultiTruckRows?.querySelectorAll(".lct-truck-row-card").forEach((card) => {
+    card.classList.toggle("is-focused-truck", Number(card.dataset.truckIdx) === clamped);
+  });
+  refreshLctPalletCoverageUi();
+}
+
+function fillRemainingPalletsForTruck(targetIdx) {
+  const srcInfo = state.lctSourcePallets;
+  if (!srcInfo?.pallets?.length) {
+    showLctError("Chưa đọc được danh sách Pallet từ file gốc. Hãy chọn lô tờ khai hoặc file Excel nguồn trước.");
+    return;
+  }
+  clearLctError();
+  const allPallets = srcInfo.pallets.map((p) => p.pallet_no);
+  const usedByOthers = new Set();
+  for (let i = 0; i < state.lctTruckCount; i += 1) {
+    if (i === targetIdx) continue;
+    const parsed = parsePalletSpecJs(state.lctTruckRows[i]?.pallets || "");
+    for (const p of parsed.pallets) usedByOthers.add(p);
+  }
+  const remaining = allPallets.filter((p) => !usedByOthers.has(p));
+  const formatted = formatCompactPalletRanges(remaining);
+  state.lctTruckRows[targetIdx].pallets = formatted;
+  const inp = lctMultiTruckRows?.querySelector(`.lct-truck-pallets-input[data-truck-idx="${targetIdx}"]`);
+  if (inp) {
+    inp.value = formatted;
+    inp.removeAttribute("aria-invalid");
+  }
+  setActiveLctTruckIndex(targetIdx);
+}
+
+function togglePalletChipForActiveTruck(palletNo) {
+  const activeIdx = Math.max(0, Math.min(state.lctTruckCount - 1, state.lctActiveTruckIndex));
+  clearLctError();
+  const activeParsed = parsePalletSpecJs(state.lctTruckRows[activeIdx]?.pallets || "");
+  const hasInActive = activeParsed.pallets.includes(palletNo);
+
+  for (let i = 0; i < state.lctTruckCount; i += 1) {
+    const parsed = parsePalletSpecJs(state.lctTruckRows[i]?.pallets || "");
+    if (parsed.error) {
+      if (i === activeIdx) {
+        showLctError(`Xe ${i + 1}: ${parsed.error}. Hãy sửa ô Pallet trước khi bấm chọn nhanh.`);
+        return;
+      }
+      continue;
+    }
+    let nextList = parsed.pallets;
+    if (i === activeIdx) {
+      nextList = hasInActive ? nextList.filter((p) => p !== palletNo) : [...nextList, palletNo];
+    } else if (!hasInActive && nextList.includes(palletNo)) {
+      nextList = nextList.filter((p) => p !== palletNo);
+    } else {
+      continue;
+    }
+    const formatted = formatCompactPalletRanges(nextList);
+    state.lctTruckRows[i].pallets = formatted;
+    const inp = lctMultiTruckRows?.querySelector(`.lct-truck-pallets-input[data-truck-idx="${i}"]`);
+    if (inp) inp.value = formatted;
+  }
+  refreshLctPalletCoverageUi();
+}
+
+function renderLctMultiTruckRows() {
+  if (!lctMultiTruckRows) return;
+  const count = state.lctTruckCount;
+  ensureTruckRowsCapacity(count);
+  const activeRows = state.lctTruckRows.slice(0, count);
+  const drvNames = resolveUniqueDriverNamesJs(activeRows.map((r) => r.truck_info));
+
+  const placeholders = [
+    "VD: 99H-04800     Mr Dũng",
+    "VD: 99H-18761     Mr Huy",
+    "VD: 99E-01279     Mr Từ",
+    "VD: 99H-16017     Mr Đức",
+  ];
+  const palPlaceholders = [
+    "VD: 2, 6-10, 14-21",
+    "VD: 13+5+3+1+4+11+12",
+    "VD: 1-7",
+    "VD: 8-14",
+  ];
+
+  lctMultiTruckRows.innerHTML = activeRows
+    .map((row, idx) => {
+      const isFocused = idx === state.lctActiveTruckIndex;
+      const removeBtn =
+        count > 2
+          ? `<button type="button" class="btn-xs btn-remove-truck-row" data-truck-idx="${idx}" title="Bớt xe này">Xóa</button>`
+          : "";
+      return `<div class="lct-truck-row-card ${isFocused ? "is-focused-truck" : ""}" data-truck-idx="${idx}">
+        <div class="lct-truck-row-head">
+          <div class="lct-truck-row-title-group">
+            <span class="lct-truck-index-badge">Xe ${idx + 1}</span>
+            <span class="lct-truck-sheet-tag" data-sheet-tag="${idx}">Sheet: ... ${esc(drvNames[idx])}</span>
+          </div>
+          <div class="lct-truck-row-actions">
+            <button type="button" class="btn-xs btn-fill-remaining-pallets" data-truck-idx="${idx}" title="Tự động điền tất cả các Pallet chưa gán cho xe khác vào Xe ${idx + 1}">
+              Điền Pallet còn lại
+            </button>
+            ${removeBtn}
+          </div>
+        </div>
+        <div class="lct-truck-row-fields">
+          <div>
+            <label class="lct-truck-field-label" for="input-lct-truck-plate-${idx}">
+              <span>Biển số xe &amp; tên lái xe (Xe ${idx + 1}) <span class="req" aria-hidden="true">*</span></span>
+            </label>
+            <input
+              type="text"
+              id="input-lct-truck-plate-${idx}"
+              class="lct-truck-plate-input"
+              data-truck-idx="${idx}"
+              value="${esc(row.truck_info)}"
+              placeholder="${esc(placeholders[idx % placeholders.length])}"
+              autocomplete="off"
+              spellcheck="false"
+            >
+          </div>
+          <div>
+            <label class="lct-truck-field-label" for="input-lct-truck-pallets-${idx}">
+              <span>Số Pallet của Xe ${idx + 1} <span class="req" aria-hidden="true">*</span></span>
+              <span class="lct-truck-pallet-count" data-pallet-count="${idx}">0 Pallet</span>
+            </label>
+            <input
+              type="text"
+              id="input-lct-truck-pallets-${idx}"
+              class="lct-truck-pallets-input"
+              data-truck-idx="${idx}"
+              value="${esc(row.pallets)}"
+              placeholder="${esc(palPlaceholders[idx % palPlaceholders.length])}"
+              autocomplete="off"
+              spellcheck="false"
+            >
+          </div>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  lctMultiTruckRows.querySelectorAll(".lct-truck-plate-input").forEach((inp) => {
+    const idx = Number(inp.dataset.truckIdx);
+    inp.addEventListener("focus", () => setActiveLctTruckIndex(idx));
+    inp.addEventListener("input", () => {
+      state.lctTruckRows[idx].truck_info = inp.value;
+      inp.removeAttribute("aria-invalid");
+      refreshLctPalletCoverageUi();
+    });
+  });
+
+  lctMultiTruckRows.querySelectorAll(".lct-truck-pallets-input").forEach((inp) => {
+    const idx = Number(inp.dataset.truckIdx);
+    inp.addEventListener("focus", () => setActiveLctTruckIndex(idx));
+    inp.addEventListener("input", () => {
+      state.lctTruckRows[idx].pallets = inp.value;
+      inp.removeAttribute("aria-invalid");
+      refreshLctPalletCoverageUi();
+    });
+  });
+
+  lctMultiTruckRows.querySelectorAll(".btn-fill-remaining-pallets").forEach((btn) => {
+    btn.addEventListener("click", () => fillRemainingPalletsForTruck(Number(btn.dataset.truckIdx)));
+  });
+
+  lctMultiTruckRows.querySelectorAll(".btn-remove-truck-row").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rmIdx = Number(btn.dataset.truckIdx);
+      if (state.lctTruckCount <= 2) return;
+      state.lctTruckRows.splice(rmIdx, 1);
+      setLctTruckCount(state.lctTruckCount - 1, { skipInspect: true });
+    });
+  });
+}
+
+function refreshLctPalletCoverageUi() {
+  if (!lctMultiTruckWrap || state.lctTruckCount < 2) return;
+  const count = state.lctTruckCount;
+  const activeRows = state.lctTruckRows.slice(0, count);
+  const drvNames = resolveUniqueDriverNamesJs(activeRows.map((r) => r.truck_info));
+
+  const parsedPerTruck = activeRows.map((r) => parsePalletSpecJs(r.pallets));
+  const ownersByPallet = new Map();
+  let firstSyntaxErr = "";
+
+  parsedPerTruck.forEach((res, idx) => {
+    const tagEl = lctMultiTruckRows?.querySelector(`[data-sheet-tag="${idx}"]`);
+    if (tagEl) tagEl.textContent = `Sheet: ... ${drvNames[idx]}`;
+    const cntEl = lctMultiTruckRows?.querySelector(`[data-pallet-count="${idx}"]`);
+    if (cntEl) {
+      if (res.error) {
+        cntEl.textContent = res.error;
+        cntEl.style.color = "var(--danger)";
+        if (!firstSyntaxErr) firstSyntaxErr = `Xe ${idx + 1}: ${res.error}`;
+      } else {
+        cntEl.textContent = `${res.pallets.length} Pallet`;
+        cntEl.style.color = res.pallets.length > 0 ? "var(--accent)" : "var(--ink-muted)";
+      }
+    }
+    for (const p of res.pallets) {
+      if (!ownersByPallet.has(p)) ownersByPallet.set(p, []);
+      ownersByPallet.get(p).push(idx);
+    }
+  });
+
+  const activeLabel = `Xe ${state.lctActiveTruckIndex + 1} (${drvNames[state.lctActiveTruckIndex]})`;
+  if (lctActiveTruckChipHint) {
+    lctActiveTruckChipHint.innerHTML = `Bấm vào ô Pallet để gán / bỏ gán nhanh cho <strong>${esc(activeLabel)}</strong>:`;
+  }
+
+  const src = state.lctSourcePallets;
+  if (!src || !Array.isArray(src.pallets) || !src.pallets.length) {
+    if (lctPalletSourceInfo) {
+      lctPalletSourceInfo.textContent =
+        state.lctSourceMode === "upload" && !state.lctSourceLocal && !fileListCtSource.files?.length
+          ? "Hãy chọn file Excel nguồn ở trên để hiển thị danh sách Pallet của lô hàng."
+          : "Nhập số Pallet cho từng xe (VD: 2, 6-10, 14-21 hoặc 13+5+3+1).";
+    }
+    if (lctPalletCoverageBadge) {
+      lctPalletCoverageBadge.className = firstSyntaxErr ? "pill pill-danger" : "pill pill-neutral";
+      lctPalletCoverageBadge.textContent = firstSyntaxErr || `Đã nhập ${ownersByPallet.size} Pallet`;
+    }
+    if (lctPalletChipsWrap) lctPalletChipsWrap.hidden = true;
+    return;
+  }
+
+  const srcNums = src.pallets.map((p) => p.pallet_no);
+  const srcSet = new Set(srcNums);
+  const minP = srcNums[0];
+  const maxP = srcNums[srcNums.length - 1];
+  if (lctPalletSourceInfo) {
+    lctPalletSourceInfo.textContent = `File gốc: ${src.total_pallets} Pallet (P${minP} → P${maxP}) · ${fmtInt(src.total_ctns)} thùng`;
+  }
+
+  const duplicates = [];
+  const unknown = [];
+  for (const [p, owners] of ownersByPallet.entries()) {
+    if (owners.length > 1) duplicates.push(p);
+    if (!srcSet.has(p)) unknown.push(p);
+  }
+  const missing = srcNums.filter((p) => !ownersByPallet.has(p));
+
+  if (lctPalletCoverageBadge) {
+    if (firstSyntaxErr) {
+      lctPalletCoverageBadge.className = "pill pill-danger";
+      lctPalletCoverageBadge.textContent = firstSyntaxErr;
+    } else if (duplicates.length) {
+      lctPalletCoverageBadge.className = "pill pill-danger";
+      lctPalletCoverageBadge.textContent = `Trùng Pallet: ${formatCompactPalletRanges(duplicates)}`;
+    } else if (unknown.length) {
+      lctPalletCoverageBadge.className = "pill pill-danger";
+      lctPalletCoverageBadge.textContent = `Ngoài lô: ${formatCompactPalletRanges(unknown)}`;
+    } else if (missing.length) {
+      lctPalletCoverageBadge.className = "pill pill-warning";
+      lctPalletCoverageBadge.textContent = `Chưa gán ${missing.length}P: ${formatCompactPalletRanges(missing)}`;
+    } else {
+      lctPalletCoverageBadge.className = "pill pill-success";
+      lctPalletCoverageBadge.textContent = `Đã chia đủ ${src.total_pallets}/${src.total_pallets} Pallet`;
+    }
+  }
+
+  if (lctPalletChipsWrap && lctPalletChipsGrid) {
+    lctPalletChipsWrap.hidden = false;
+    lctPalletChipsGrid.innerHTML = src.pallets
+      .map((pObj) => {
+        const pNo = pObj.pallet_no;
+        const owners = ownersByPallet.get(pNo) || [];
+        let cls = "lct-pallet-chip";
+        let ownerLabel = "";
+        if (owners.length > 1) {
+          cls += " is-duplicate";
+          ownerLabel = " · Trùng";
+        } else if (owners.length === 1) {
+          const oIdx = owners[0];
+          cls += oIdx === state.lctActiveTruckIndex ? " is-active-truck" : " is-other-truck";
+          ownerLabel = ` · ${drvNames[oIdx]}`;
+        }
+        const tip = `Pallet ${pNo}: ${pObj.ctns} thùng (${(pObj.parts || []).join(", ")})`;
+        return `<button type="button" class="${cls}" data-chip-pallet="${pNo}" title="${esc(tip)}">P${pNo}${esc(ownerLabel)}</button>`;
+      })
+      .join("");
+    lctPalletChipsGrid.querySelectorAll(".lct-pallet-chip").forEach((chip) => {
+      chip.addEventListener("click", () => togglePalletChipForActiveTruck(Number(chip.dataset.chipPallet)));
+    });
+  }
+}
+
+function applySavedTruckAssignmentsToUi(trucksArr) {
+  if (!Array.isArray(trucksArr) || !trucksArr.length) return false;
+  if (trucksArr.length >= 2) {
+    state.lctTruckRows = trucksArr.map((t) => ({
+      truck_info: t.truck_info || "",
+      pallets: Array.isArray(t.pallets) ? formatCompactPalletRanges(t.pallets) : String(t.pallets || ""),
+    }));
+    setLctTruckCount(trucksArr.length, { skipInspect: true });
+    return true;
+  }
+  if (trucksArr.length === 1 && trucksArr[0]?.truck_info) {
+    inputTruckInfo.value = trucksArr[0].truck_info;
+    setLctTruckCount(1, { skipInspect: true });
+    return true;
+  }
+  return false;
+}
+
+async function inspectCurrentLctSourcePallets({ applySavedTrucks = false } = {}) {
+  const seq = ++state.lctInspectSeq;
+  const fd = new FormData();
+  if (state.lctSourceMode === "job") {
+    if (!selectListCtJob.value) {
+      state.lctSourcePallets = null;
+      refreshLctPalletCoverageUi();
+      return;
+    }
+    fd.append("job_id", selectListCtJob.value);
+  } else if (state.lctSourceLocal) {
+    fd.append("file_token", state.lctSourceLocal.token);
+  } else if (fileListCtSource.files?.[0]) {
+    try {
+      fd.append(
+        "file",
+        await materializeUploadFile(fileListCtSource.files[0], "File Excel nguồn List chứng từ", triggerLctSourcePicker)
+      );
+    } catch (err) {
+      if (seq === state.lctInspectSeq) {
+        state.lctSourcePallets = null;
+        refreshLctPalletCoverageUi();
+        showLctError(err.message, err.errorCode || "");
+      }
+      return;
+    }
+  } else {
+    state.lctSourcePallets = null;
+    refreshLctPalletCoverageUi();
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/list-chung-tu/inspect-pallets", { method: "POST", body: fd });
+    const data = await res.json();
+    if (seq !== state.lctInspectSeq) return;
+    if (!res.ok || !data.ok) {
+      state.lctSourcePallets = null;
+      refreshLctPalletCoverageUi();
+      return;
+    }
+    state.lctSourcePallets = data;
+    if (applySavedTrucks) {
+      if (data.saved_trucks?.length >= 2) {
+        applySavedTruckAssignmentsToUi(data.saved_trucks);
+      } else if (data.detected_trucks?.length >= 2) {
+        applySavedTruckAssignmentsToUi(data.detected_trucks);
+      } else if (data.mode === "upload" && data.detected_trucks?.length === 1 && !inputTruckInfo.value.trim()) {
+        inputTruckInfo.value = data.detected_trucks[0].truck_info;
+      }
+    }
+    refreshLctPalletCoverageUi();
+  } catch {
+    if (seq === state.lctInspectSeq) {
+      state.lctSourcePallets = null;
+      refreshLctPalletCoverageUi();
+    }
+  }
+}
+
+async function triggerLctSourcePicker() {
+  if (state.nativeFileDialog) {
+    const picked = await pickDesktopExcelFile("list_ct");
+    if (picked) {
+      if (!picked.cancelled && !picked.error) {
+        fileListCtSource.value = "";
+        state.lctSourceLocal = { token: picked.token, name: picked.name, size: picked.size };
+        handleLctSourceFileUpdated();
+      } else if (picked.error) {
+        showLctError(picked.error, "MISSING_SOURCE");
+      }
+      return;
+    }
+  }
+  fileListCtSource.value = "";
+  fileListCtSource.click();
+}
+
+function handleLctSourceFileUpdated() {
+  clearLctError();
+  listCtResultBox.hidden = true;
+  const f = fileListCtSource.files?.[0] || null;
+  if (f) state.lctSourceLocal = null;
+  const localSrc = f ? null : state.lctSourceLocal;
+  if (f || localSrc) {
+    const dispName = localSrc ? localSrc.name : f.name;
+    const dispSize = localSrc ? localSrc.size : f.size;
+    nameListCtSource.textContent = `Đã chọn: ${dispName} (${fmtBytes(dispSize)})`;
+    nameListCtSource.hidden = false;
+    if (btnClearLctSource) btnClearLctSource.hidden = false;
+    fileListCtSource.required = false;
+    inspectCurrentLctSourcePallets({ applySavedTrucks: true });
+  } else {
+    nameListCtSource.textContent = "";
+    nameListCtSource.hidden = true;
+    if (btnClearLctSource) btnClearLctSource.hidden = true;
+    fileListCtSource.required = state.lctSourceMode === "upload";
+    state.lctSourcePallets = null;
+    refreshLctPalletCoverageUi();
+  }
 }
 
 function setLctBusy(busy, message = "") {
@@ -1624,24 +2455,43 @@ function setLctSourceMode(mode, { userInitiated = false } = {}) {
   lctSourceJobWrap.hidden = next !== "job";
   lctSourceUploadWrap.hidden = next !== "upload";
   selectListCtJob.required = next === "job";
-  fileListCtSource.required = next === "upload";
+  fileListCtSource.required = next === "upload" && !state.lctSourceLocal && !fileListCtSource.files?.length;
   clearLctError();
-  if (prev !== next || userInitiated) listCtResultBox.hidden = true;
+  if (prev !== next || userInitiated) {
+    listCtResultBox.hidden = true;
+    state.lctSourcePallets = null;
+    inspectCurrentLctSourcePallets({ applySavedTrucks: false });
+  }
 }
 
 function syncSelectedLctJob({ prefillInput = false } = {}) {
   const jobId = selectListCtJob.value;
+  const changedJob = jobId !== state.lctSelectedJobId;
   const job = state.recentJobs.find((j) => j.job_id === jobId) || null;
   if (job?.list_chung_tu_truck_info) {
     lctJobTruckNote.textContent = `Lô này đã từng xuất với xe: ${job.list_chung_tu_truck_info} (có thể sửa và xuất lại).`;
     lctJobTruckNote.hidden = false;
-    if (prefillInput) inputTruckInfo.value = job.list_chung_tu_truck_info;
+    if (prefillInput) {
+      if (Array.isArray(job.list_chung_tu_trucks) && job.list_chung_tu_trucks.length >= 2) {
+        applySavedTruckAssignmentsToUi(job.list_chung_tu_trucks);
+      } else {
+        inputTruckInfo.value = job.list_chung_tu_truck_info;
+        if (state.lctTruckCount > 1 && changedJob) {
+          setLctTruckCount(1, { skipInspect: true });
+        }
+      }
+    }
   } else {
     lctJobTruckNote.textContent = "";
     lctJobTruckNote.hidden = true;
-    if (prefillInput) inputTruckInfo.value = "";
+    if (prefillInput) {
+      inputTruckInfo.value = "";
+    }
   }
   state.lctSelectedJobId = jobId || null;
+  if (state.lctSourceMode === "job" && (changedJob || !state.lctSourcePallets)) {
+    inspectCurrentLctSourcePallets({ applySavedTrucks: false });
+  }
 }
 
 function renderListCtJobOptions(forceJobId = null) {
@@ -1704,12 +2554,41 @@ function setTaskMode(mode, { jobId = null, focusTruck = false, scroll = false } 
     if (scroll) {
       taskPanelListCt.scrollIntoView({ behavior: "smooth", block: "start" });
     }
+    if (!state.lctSourcePallets) {
+      inspectCurrentLctSourcePallets({ applySavedTrucks: false });
+    }
     if (focusTruck) {
-      inputTruckInfo.focus();
-      if (inputTruckInfo.value) inputTruckInfo.select();
+      if (state.lctTruckCount >= 2) {
+        const firstPlate = lctMultiTruckRows?.querySelector(".lct-truck-plate-input");
+        firstPlate?.focus();
+      } else {
+        inputTruckInfo.focus();
+        if (inputTruckInfo.value) inputTruckInfo.select();
+      }
     }
   }
 }
+
+document.querySelectorAll("#lct-truck-count-pills .lct-count-pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    clearLctError();
+    setLctTruckCount(Number(btn.dataset.truckCount));
+  });
+});
+selectLctTruckCount?.addEventListener("change", () => {
+  clearLctError();
+  setLctTruckCount(Number(selectLctTruckCount.value));
+});
+btnLctAddTruck?.addEventListener("click", () => {
+  clearLctError();
+  setLctTruckCount(Math.min(10, state.lctTruckCount + 1));
+});
+btnPickLctSource?.addEventListener("click", triggerLctSourcePicker);
+btnClearLctSource?.addEventListener("click", () => {
+  state.lctSourceLocal = null;
+  fileListCtSource.value = "";
+  handleLctSourceFileUpdated();
+});
 
 btnModeDeclaration.addEventListener("click", () => setTaskMode("declaration"));
 btnModeListCt.addEventListener("click", () => setTaskMode("list-ct"));
@@ -1725,15 +2604,8 @@ selectListCtJob.addEventListener("change", () => {
   syncSelectedLctJob({ prefillInput: true });
 });
 fileListCtSource.addEventListener("change", () => {
-  clearLctError();
-  const f = fileListCtSource.files?.[0];
-  if (f) {
-    nameListCtSource.textContent = `${f.name} (${fmtBytes(f.size)})`;
-    nameListCtSource.hidden = false;
-  } else {
-    nameListCtSource.textContent = "";
-    nameListCtSource.hidden = true;
-  }
+  state.lctSourceLocal = null;
+  handleLctSourceFileUpdated();
 });
 inputTruckInfo.addEventListener("input", () => {
   if (inputTruckInfo.hasAttribute("aria-invalid") && inputTruckInfo.value.trim()) {
@@ -1757,7 +2629,6 @@ listCtForm.addEventListener("submit", async (e) => {
   if (state.lctBusy) return;
   clearLctError();
 
-  const truckRaw = inputTruckInfo.value;
   if (state.lctSourceMode === "job") {
     if (!selectListCtJob.value) {
       showLctError("Vui lòng chọn lô tờ khai đã tạo trên App hoặc chuyển sang tải file Excel từ máy lên.");
@@ -1765,34 +2636,87 @@ listCtForm.addEventListener("submit", async (e) => {
       selectListCtJob.focus();
       return;
     }
-  } else if (!fileListCtSource.files?.length) {
+  } else if (!state.lctSourceLocal && !fileListCtSource.files?.length) {
     showLctError("Vui lòng chọn file Excel nguồn (.xlsx / .xlsm).");
     fileListCtSource.setAttribute("aria-invalid", "true");
-    fileListCtSource.focus();
+    (btnPickLctSource || fileListCtSource).focus();
     return;
   }
 
-  if (!truckRaw.trim()) {
-    showLctError("Vui lòng nhập hoặc dán biển số xe và tên lái xe (VD: 99F-00966     Mr Huy).");
-    inputTruckInfo.setAttribute("aria-invalid", "true");
-    inputTruckInfo.focus();
-    return;
-  }
+  const isMulti = state.lctTruckCount >= 2;
+  const truckRaw = inputTruckInfo.value;
+  let trucksPayload = null;
 
-  const fd = new FormData();
-  fd.append("truck_info", truckRaw.trim());
-  if (state.lctSourceMode === "upload") {
-    fd.append("file", fileListCtSource.files[0]);
+  if (!isMulti) {
+    if (!truckRaw.trim()) {
+      showLctError("Vui lòng nhập hoặc dán biển số xe và tên lái xe (VD: 99F-00966     Mr Huy).");
+      inputTruckInfo.setAttribute("aria-invalid", "true");
+      inputTruckInfo.focus();
+      return;
+    }
   } else {
-    fd.append("job_id", selectListCtJob.value);
+    trucksPayload = [];
+    for (let i = 0; i < state.lctTruckCount; i += 1) {
+      const row = state.lctTruckRows[i] || { truck_info: "", pallets: "" };
+      const plateInp = lctMultiTruckRows?.querySelector(`.lct-truck-plate-input[data-truck-idx="${i}"]`);
+      const palInp = lctMultiTruckRows?.querySelector(`.lct-truck-pallets-input[data-truck-idx="${i}"]`);
+      if (!String(row.truck_info || "").trim()) {
+        showLctError(`Vui lòng nhập biển số xe và tên lái xe cho Xe ${i + 1}.`);
+        plateInp?.setAttribute("aria-invalid", "true");
+        plateInp?.focus();
+        return;
+      }
+      if (!String(row.pallets || "").trim()) {
+        showLctError(`Vui lòng nhập hoặc chọn số Pallet cho Xe ${i + 1}.`);
+        palInp?.setAttribute("aria-invalid", "true");
+        palInp?.focus();
+        return;
+      }
+      const parsed = parsePalletSpecJs(row.pallets);
+      if (parsed.error) {
+        showLctError(`Xe ${i + 1}: ${parsed.error}.`);
+        palInp?.setAttribute("aria-invalid", "true");
+        palInp?.focus();
+        return;
+      }
+      trucksPayload.push({
+        truck_info: row.truck_info.trim(),
+        pallets: row.pallets.trim(),
+      });
+    }
   }
 
   listCtResultBox.hidden = true;
   setLctBusy(
     true,
-    "Đang điền số xe, xóa sheet tờ khai, sắp xếp A→Z, đóng khung, gạch chéo phôi in và tính lại công thức qua Excel..."
+    isMulti
+      ? `Đang tách ${state.lctTruckCount} bộ sheet theo tên lái xe, sắp xếp A→Z, đóng khung, gạch chéo phôi in và tính lại công thức qua Excel...`
+      : "Đang điền số xe, xóa sheet tờ khai, sắp xếp A→Z, đóng khung, gạch chéo phôi in và tính lại công thức qua Excel..."
   );
   try {
+    const fd = new FormData();
+    if (isMulti) {
+      fd.append("trucks_json", JSON.stringify(trucksPayload));
+    } else {
+      fd.append("truck_info", truckRaw.trim());
+    }
+    if (state.lctSourceMode === "upload") {
+      if (state.lctSourceLocal) {
+        fd.append("file_token", state.lctSourceLocal.token);
+      } else {
+        fd.append(
+          "file",
+          await materializeUploadFile(
+            fileListCtSource.files[0],
+            "File Excel nguồn List chứng từ",
+            triggerLctSourcePicker
+          )
+        );
+      }
+    } else {
+      fd.append("job_id", selectListCtJob.value);
+    }
+
     const res = await fetch("/api/list-chung-tu/generate", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -1832,7 +2756,12 @@ listCtForm.addEventListener("submit", async (e) => {
     await loadRecentJobs();
     listCtResultBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
-    showLctError(`Lỗi kết nối khi xuất List chứng từ & BBGN: ${err.message}`, "NETWORK");
+    showLctError(
+      err?.errorCode === "FILE_CHANGED_ON_DISK"
+        ? err.message
+        : `Lỗi kết nối khi xuất List chứng từ & BBGN: ${err.message}`,
+      err?.errorCode || "NETWORK"
+    );
   } finally {
     setLctBusy(false);
   }
@@ -2012,7 +2941,7 @@ document.getElementById("btn-import-catalog").addEventListener("click", async (e
   btn.disabled = true;
   try {
     const fd = new FormData();
-    fd.append("file", f);
+    fd.append("file", await materializeUploadFile(f, "File Tổng hợp danh mục"));
     const res = await fetch("/api/catalog/import", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) {
@@ -2171,6 +3100,7 @@ if (btnConfirmUpdate) {
   try {
     const res = await fetch("/api/health");
     const h = await res.json();
+    state.nativeFileDialog = Boolean(h.native_file_dialog);
     inputDocDate.value = h.today || localTodayIso();
     if (h.version && versionBadge) {
       versionBadge.textContent = `v${h.version}`;

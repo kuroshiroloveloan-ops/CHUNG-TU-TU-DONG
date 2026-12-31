@@ -125,3 +125,104 @@ def test_webapp_inspect_preview_mismatch_and_generate_zip(tmp_path):
     r_pdf = client.get(f"/api/jobs/{job_id}/files/pdf?inline=1")
     assert r_pdf.status_code == 200
     assert r_pdf.content.startswith(b"%PDF")
+
+
+def test_desktop_pick_file_token_reads_latest_saved_disk_edits_without_failed_to_fetch(tmp_path):
+    """Regression test: editing & saving Excel files in Excel/WPS AFTER selecting them in the app
+    must read the freshly saved disk file on /api/preview and /api/generate instead of failing."""
+    po_path = tmp_path / "po_clean.xlsx"
+    po_path.write_bytes(_make_clean_po_bytes(tmp_path))
+
+    wh_disk = tmp_path / "tpv 29.12.xlsm"
+    shutil.copy2(r"D:\TPV\2026\202612\20261229\tpv 29.12.xlsm", wh_disk)
+
+    hx_disk = tmp_path / "PIONEER TPV - hàng xuất 29.Dec.xlsx"
+    shutil.copy2(r"D:\TPV\2026\202612\20261229\PIONEER TPV - hàng xuất 29.Dec.xlsx", hx_disk)
+
+    # Corrupt hx_disk BEFORE picking it in the app (simulating stale old schedule quantities)
+    wb_bad = openpyxl.load_workbook(hx_disk)
+    ws_bad = wb_bad["HÀNG GIAO DO"]
+    orig_b4 = ws_bad["B4"].value
+    ws_bad["B4"].value = int(orig_b4) + 999
+    wb_bad.save(hx_disk)
+    wb_bad.close()
+
+    pick_queue = [po_path, wh_disk, hx_disk]
+
+    def _fake_picker(title: str = "") -> Path | None:
+        return pick_queue.pop(0) if pick_queue else None
+
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "ledger",
+        pick_file_callback=_fake_picker,
+    )
+    client = TestClient(app)
+
+    h = client.get("/api/health").json()
+    assert h["native_file_dialog"] is True
+
+    # 1. Pick PO ledger via desktop dialog & init
+    p_po = client.post("/api/desktop/pick-file", data={"slot": "po_init"}).json()
+    assert p_po["ok"] is True and p_po["cancelled"] is False
+    r_init = client.post("/api/po-ledger/init", data={"file_token": p_po["token"]})
+    assert r_init.status_code == 200 and r_init.json()["initialized"] is True
+
+    # 2. Pick File 2 (warehouse) and File 3 (schedule with wrong qty) via desktop dialog
+    p_wh = client.post("/api/desktop/pick-file", data={"slot": "warehouse"}).json()
+    p_sc = client.post("/api/desktop/pick-file", data={"slot": "schedule"}).json()
+    assert p_wh["token"] != p_sc["token"]
+
+    r_insp = client.post(
+        "/api/inspect-file",
+        data={"kind": "warehouse", "file_token": p_wh["token"]},
+    )
+    assert r_insp.status_code == 200
+    assert r_insp.json()["total_pcs"] == 266_600
+
+    # First preview detects QUANTITY_MISMATCH (+999)
+    r_mismatch = client.post(
+        "/api/preview",
+        data={
+            "delivery_date": "2026-12-29",
+            "doc_date": "2026-12-28",
+            "warehouse_token": p_wh["token"],
+            "schedule_token": p_sc["token"],
+        },
+    )
+    assert r_mismatch.status_code == 422
+    assert r_mismatch.json()["error_code"] == "QUANTITY_MISMATCH"
+
+    # 3. User switches to Excel/WPS, fixes hx_disk and presses Ctrl+S WITHOUT re-picking in the app!
+    wb_fix = openpyxl.load_workbook(hx_disk)
+    ws_fix = wb_fix["HÀNG GIAO DO"]
+    ws_fix["B4"].value = orig_b4
+    wb_fix.save(hx_disk)
+    wb_fix.close()
+
+    # 4. User clicks Preview / Generate directly using the same tokens -> succeeds with fresh disk data!
+    r_prev_ok = client.post(
+        "/api/preview",
+        data={
+            "delivery_date": "2026-12-29",
+            "doc_date": "2026-12-28",
+            "warehouse_token": p_wh["token"],
+            "schedule_token": p_sc["token"],
+        },
+    )
+    assert r_prev_ok.status_code == 200, r_prev_ok.text
+    assert r_prev_ok.json()["summary"]["total_pcs"] == 266_600
+    assert r_prev_ok.json()["summary"]["total_usd"] == "21939.13"
+
+    # Cancellation returns cancelled=True cleanly
+    p_cancel = client.post("/api/desktop/pick-file", data={"slot": "warehouse"}).json()
+    assert p_cancel == {"ok": True, "cancelled": True}
+
+    # Unknown token returns clean 400 JSON error (never 500 or dropped connection)
+    r_bad_tok = client.post(
+        "/api/preview",
+        data={"delivery_date": "2026-12-29", "warehouse_token": "invalid_token_999"},
+    )
+    assert r_bad_tok.status_code == 400
+    assert r_bad_tok.json()["ok"] is False

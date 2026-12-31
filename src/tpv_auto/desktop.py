@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from ctypes import wintypes
 import json
 import os
 from pathlib import Path
@@ -73,6 +74,103 @@ def _apply_win32_window_icons(title: str, ico_path: Path | None) -> None:
             user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
     except Exception:
         pass
+
+
+_SLOT_DIALOG_TITLES: dict[str, str] = {
+    "warehouse": "Chọn File 2 — Chi tiết đóng gói xuất hàng của Kho (.xlsm / .xlsx)",
+    "schedule": "Chọn File 3 — Lịch giao KH hoặc File hàng xuất ngày (.xlsx)",
+    "po_init": "Chọn File 1 — Sổ Cái Tồn PO gốc (.xlsx)",
+    "po_append": "Chọn File PO mới hàng tuần để cộng dồn (.xlsx)",
+    "po_reconcile": "Chọn File PO Balance khách gửi để đối chiếu (.xlsx)",
+    "list_ct": "Chọn File Excel nguồn làm List chứng từ & BBGN (.xlsx / .xlsm)",
+    "tong_hop": "Chọn File Tổng hợp chi tiết xuất hàng mẫu (.xlsx)",
+    "catalog_import": "Chọn File Tổng hợp danh mục mã hàng (.xlsx)",
+}
+
+
+def open_win32_excel_file_dialog(
+    slot: str = "",
+    initial_dir: Path | None = None,
+    owner_window_title: str = WINDOW_TITLE,
+) -> Path | None:
+    """Open a native Win32 Explorer OpenFileDialog on a dedicated STA thread and return chosen Path."""
+    if sys.platform != "win32":
+        return None
+
+    result_holder: list[Path | None] = [None]
+    dialog_title = _SLOT_DIALOG_TITLES.get(slot, "Chọn tệp Excel (.xlsx / .xlsm)")
+
+    def _sta_worker() -> None:
+        import pythoncom
+
+        class OPENFILENAMEW(ctypes.Structure):
+            _fields_ = [
+                ("lStructSize", wintypes.DWORD),
+                ("hwndOwner", wintypes.HWND),
+                ("hInstance", wintypes.HINSTANCE),
+                ("lpstrFilter", ctypes.c_void_p),
+                ("lpstrCustomFilter", wintypes.LPWSTR),
+                ("nMaxCustFilter", wintypes.DWORD),
+                ("nFilterIndex", wintypes.DWORD),
+                ("lpstrFile", wintypes.LPWSTR),
+                ("nMaxFile", wintypes.DWORD),
+                ("lpstrFileTitle", wintypes.LPWSTR),
+                ("nMaxFileTitle", wintypes.DWORD),
+                ("lpstrInitialDir", wintypes.LPCWSTR),
+                ("lpstrTitle", wintypes.LPCWSTR),
+                ("Flags", wintypes.DWORD),
+                ("nFileOffset", wintypes.WORD),
+                ("nFileExtension", wintypes.WORD),
+                ("lpstrDefExt", wintypes.LPCWSTR),
+                ("lCustData", wintypes.LPARAM),
+                ("lpfnHook", ctypes.c_void_p),
+                ("lpTemplateName", wintypes.LPCWSTR),
+                ("pvReserved", ctypes.c_void_p),
+                ("dwReserved", wintypes.DWORD),
+                ("FlagsEx", wintypes.DWORD),
+            ]
+
+        pythoncom.CoInitialize()
+        try:
+            hwnd = ctypes.windll.user32.FindWindowW(None, owner_window_title) or None
+            filter_buf = ctypes.create_unicode_buffer(
+                "Tệp Excel (*.xlsx;*.xlsm)\0*.xlsx;*.xlsm\0Tất cả tệp (*.*)\0*.*\0\0"
+            )
+            file_buf = ctypes.create_unicode_buffer(32768)
+            init_dir_str = (
+                str(initial_dir)
+                if initial_dir is not None and initial_dir.is_dir()
+                else None
+            )
+
+            OFN_NOCHANGEDIR = 0x00000008
+            OFN_PATHMUSTEXIST = 0x00000800
+            OFN_FILEMUSTEXIST = 0x00001000
+            OFN_EXPLORER = 0x00080000
+
+            ofn = OPENFILENAMEW()
+            ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+            ofn.hwndOwner = hwnd
+            ofn.lpstrFilter = ctypes.addressof(filter_buf)
+            ofn.nFilterIndex = 1
+            ofn.lpstrFile = ctypes.cast(file_buf, wintypes.LPWSTR)
+            ofn.nMaxFile = len(file_buf)
+            ofn.lpstrInitialDir = init_dir_str
+            ofn.lpstrTitle = dialog_title
+            ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+
+            get_open = ctypes.windll.comdlg32.GetOpenFileNameW
+            get_open.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+            get_open.restype = wintypes.BOOL
+            if get_open(ctypes.byref(ofn)) and file_buf.value:
+                result_holder[0] = Path(file_buf.value).resolve()
+        finally:
+            pythoncom.CoUninitialize()
+
+    t = threading.Thread(target=_sta_worker, name="tpv-open-file-dlg", daemon=True)
+    t.start()
+    t.join()
+    return result_holder[0]
 
 
 def ensure_windowed_stdio(log_dir: Path) -> Path:
@@ -164,7 +262,10 @@ def _focus_existing_window_if_running(app_data_dir: Path) -> bool:
             user32 = ctypes.windll.user32
             hwnd = user32.FindWindowW(None, WINDOW_TITLE)
             if hwnd:
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                if user32.IsIconic(hwnd):
+                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                else:
+                    user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
                 user32.SetForegroundWindow(hwnd)
                 return True
         except Exception:
@@ -220,6 +321,20 @@ def main(argv: list[str] | None = None) -> int:
 
         threading.Thread(target=_close_after_response, name="tpv-updater-restart", daemon=True).start()
 
+    dialog_state: dict[str, Path | None] = {
+        "last_dir": Path(r"D:\TPV") if Path(r"D:\TPV").is_dir() else None
+    }
+
+    def _pick_native_excel_file(slot: str = "") -> Path | None:
+        chosen = open_win32_excel_file_dialog(
+            slot=slot,
+            initial_dir=dialog_state.get("last_dir"),
+            owner_window_title=WINDOW_TITLE,
+        )
+        if chosen is not None:
+            dialog_state["last_dir"] = chosen.parent
+        return chosen
+
     app = create_app(
         bundled_dir=bundled_dir,
         jobs_root=jobs_dir,
@@ -227,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         app_data_dir=app_data_dir,
         icon_path=icon_path,
         restart_callback=_schedule_restart,
+        pick_file_callback=_pick_native_excel_file if sys.platform == "win32" else None,
     )
     port = pick_server_port(0 if args.smoke_test else 8765)
     bg_server = BackgroundUvicornServer(app=app, port=port)
@@ -249,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
             width=1440,
             height=900,
             min_size=(960, 640),
+            maximized=True,
             text_select=True,
         )
         window_holder["win"] = window
@@ -265,6 +382,14 @@ def main(argv: list[str] | None = None) -> int:
                 title_js = win.evaluate_js("document.title")
                 has_po_btn = bool(win.evaluate_js("Boolean(document.getElementById('btn-inspect-po'))"))
                 has_update_btn = bool(win.evaluate_js("Boolean(document.getElementById('btn-check-update'))"))
+                is_zoomed = False
+                if sys.platform == "win32":
+                    try:
+                        u32 = ctypes.windll.user32
+                        hwnd_s = u32.FindWindowW(None, WINDOW_TITLE)
+                        is_zoomed = bool(hwnd_s and u32.IsZoomed(hwnd_s))
+                    except Exception:
+                        is_zoomed = False
                 (app_data_dir / "smoke_test_ok.json").write_text(
                     json.dumps(
                         {
@@ -272,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
                             "frozen": bool(getattr(sys, "frozen", False)),
                             "port": port,
                             "title": title_js,
+                            "maximized": is_zoomed,
                             "has_po_btn": has_po_btn,
                             "has_update_btn": has_update_btn,
                             "icon_exists": bool(icon_path and icon_path.is_file()),

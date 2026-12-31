@@ -1590,9 +1590,12 @@ a[aria-disabled="true"] {
 
 /* --- Task Mode Switcher & List Chung Tu / BBGN Panel --- */
 .btn[hidden],
+.btn-slot[hidden],
 .status-box[hidden],
 .feedback-banner[hidden],
 .lct-source-box[hidden],
+.lct-truck-fieldset[hidden],
+.lct-pallet-chips-wrap[hidden],
 .lct-inline-note[hidden],
 .lct-inline-hint[hidden],
 .lct-result-card[hidden],
@@ -1799,6 +1802,254 @@ a[aria-disabled="true"] {
 
 .lct-truck-fieldset {
   margin-block-end: 1rem;
+}
+
+.lct-upload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-block-end: 0.35rem;
+}
+
+.lct-truck-count-fieldset {
+  margin-block-end: 1rem;
+}
+
+.lct-count-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.lct-count-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.lct-count-pill {
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 700;
+  min-block-size: 38px;
+  padding: 0.35rem 0.75rem;
+  border-radius: 6px;
+  border: 1.5px solid var(--border-strong);
+  background: #fff;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.lct-count-pill:hover:not(.is-active) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lct-count-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.lct-count-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lct-count-extra select {
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 700;
+  min-block-size: 38px;
+  padding: 0.3rem 0.55rem;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.lct-pallet-summary-bar {
+  padding: 0.75rem 0.85rem;
+  margin-block-end: 0.85rem;
+  border: 1px solid #bfdbfe;
+  border-radius: var(--radius-sm);
+  background: #f8fbff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.lct-pallet-summary-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.lct-pallet-source-text {
+  font-size: 0.83rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.lct-pallet-chips-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-block-start: 0.45rem;
+  border-block-start: 1px dashed #cbd5e1;
+}
+
+.lct-pallet-chips-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.lct-pallet-chip {
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  min-block-size: 30px;
+  padding: 0.2rem 0.48rem;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+}
+
+.lct-pallet-chip:hover {
+  border-color: var(--accent);
+}
+
+.lct-pallet-chip.is-active-truck {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.lct-pallet-chip.is-other-truck {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  color: #334155;
+}
+
+.lct-pallet-chip.is-duplicate {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.lct-multi-truck-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.lct-truck-row-card {
+  padding: 0.8rem 0.85rem;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.lct-truck-row-card.is-focused-truck {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(29 78 216 / 0.1);
+}
+
+.lct-truck-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.lct-truck-row-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lct-truck-index-badge {
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 0.18rem 0.55rem;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #fff;
+}
+
+.lct-truck-sheet-tag {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+}
+
+.lct-truck-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.lct-truck-row-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.55rem;
+}
+
+.lct-truck-row-fields input[type="text"] {
+  font: inherit;
+  font-size: 0.92rem;
+  min-block-size: 42px;
+  padding: 0.45rem 0.65rem;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--ink);
+  inline-size: 100%;
+}
+
+.lct-truck-field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-block-end: 0.22rem;
+}
+
+.lct-truck-pallet-count {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.lct-multi-help {
+  margin-block-start: 0.65rem;
 }
 
 .lct-feedback {

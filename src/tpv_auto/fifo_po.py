@@ -14,6 +14,7 @@ from tpv_auto.models import (
     PackingListLine,
     PoLineAllocation,
 )
+from tpv_auto.xlsx_preserve import load_workbook_preserving_row_heights
 
 
 class InsufficientPoBalanceError(ValueError):
@@ -379,7 +380,7 @@ def update_po_balance_workbook(
     if not po_balance_path.is_file():
         raise FileNotFoundError(f"PO balance workbook not found: {po_balance_path}")
 
-    wb = openpyxl.load_workbook(po_balance_path, data_only=False)
+    wb = load_workbook_preserving_row_heights(po_balance_path, data_only=False)
     wb_val = openpyxl.load_workbook(po_balance_path, data_only=True)
     try:
         ws = wb["LỌC PO"]

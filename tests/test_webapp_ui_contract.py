@@ -144,3 +144,54 @@ def test_ui_polish_scrollbar_unblocked_nowrap_pills_job_select_and_task_switcher
     # 4. Task switcher uses clean structured title + subtitle spans
     assert "task-switch-title" in html
     assert "task-switch-sub" in html
+
+
+def test_frontend_guards_against_err_upload_file_changed_failed_to_fetch(tmp_path: Path):
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "po_ledger",
+    )
+    client = TestClient(app)
+    js = client.get("/static/app.js").text
+
+    # Must not serialize #generator-form via raw `new FormData(form)` (breaks with ERR_UPLOAD_FILE_CHANGED)
+    assert "new FormData(form)" not in js
+    assert "materializeUploadFile" in js
+    assert "FILE_CHANGED_ON_DISK" in js
+    assert "/api/desktop/pick-file" in js
+
+
+def test_multi_truck_list_chung_tu_ui_controls_and_wiring(tmp_path: Path):
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "po_ledger",
+    )
+    client = TestClient(app)
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+
+    lct_form_match = re.search(r'<form[^>]*id="list-ct-form"[^>]*>(.*?)</form>', html, flags=re.DOTALL)
+    assert lct_form_match is not None
+    lct_form_html = lct_form_match.group(1)
+
+    for elem_id in (
+        "btn-pick-lct-source",
+        "select-lct-truck-count",
+        "lct-truck-count-pills",
+        "btn-lct-add-truck",
+        "lct-single-truck-wrap",
+        "lct-multi-truck-wrap",
+        "lct-pallet-summary-bar",
+        "lct-pallet-chips-grid",
+        "lct-multi-truck-rows",
+    ):
+        assert f'id="{elem_id}"' in lct_form_html
+
+    assert "/api/list-chung-tu/inspect-pallets" in js
+    assert "trucks_json" in js
+    assert "btn-fill-remaining-pallets" in js
+    assert ".lct-truck-row-card" in css
+    assert ".lct-pallet-chip" in css

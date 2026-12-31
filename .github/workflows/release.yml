@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Determine Release Version
         id: ver
@@ -28,7 +30,26 @@ jobs:
           INPUT_VER: ${{ github.event.inputs.custom_version }}
           RUN_NUM: ${{ github.run_number }}
         run: |
-          $v = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_VER)) { $env:INPUT_VER.Trim().TrimStart('v','V') } else { "1.0.$($env:RUN_NUM)" }
+          if (-not [string]::IsNullOrWhiteSpace($env:INPUT_VER)) {
+            $v = $env:INPUT_VER.Trim().TrimStart('v','V')
+          } else {
+            $initContent = Get-Content -Path "src/tpv_auto/__init__.py" -Raw
+            $initPatch = 0
+            if ($initContent -match '__version__\s*=\s*"1\.0\.(\d+)"') {
+              $initPatch = [int]$Matches[1]
+            }
+            $maxTagPatch = 0
+            $tags = git tag -l "v1.0.*"
+            foreach ($t in $tags) {
+              if ($t.Trim() -match '^v1\.0\.(\d+)$') {
+                $tp = [int]$Matches[1]
+                if ($tp -gt $maxTagPatch) { $maxTagPatch = $tp }
+              }
+            }
+            $nextTagPatch = if ($maxTagPatch -gt 0) { $maxTagPatch + 1 } else { 0 }
+            $patch = (@($initPatch, [int]$env:RUN_NUM, $nextTagPatch) | Measure-Object -Maximum).Maximum
+            $v = "1.0.$patch"
+          }
           $tag = "v$v"
           "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=$tag"   | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -88,8 +109,9 @@ jobs:
             '- Trên các máy đã mở phần mềm từ trước, chỉ cần bấm nút màu xanh dương **"Kiểm tra & Cập nhật bản mới"** ở góc trên bên phải là ứng dụng tự tải bản `{TAG}` này về xác thực `SHA-256`, nâng cấp và tự khởi động lại ngay (giữ nguyên 100% Sổ Cái Tồn PO & lịch sử chứng từ).',
             '',
             '### Tính năng tích hợp:',
-            '- **Tác vụ 1 — Làm bộ chứng từ tờ khai xuất hàng:** Tự động trừ lùi Sổ Cái Tồn PO theo FIFO, tách bộ `-1` (Lô B) / `-2` (Lô V), đóng dấu PDF (`175pt`), căn chỉnh định dạng chuẩn (`dd.mmm`, phóng `55%`, font chữ ký chuẩn `16pt`/`30pt`) và đóng gói trọn bộ `.zip`.',
-            '- **Tác vụ 2 — Xuất `List chứng từ & BBGN` khi có xe:** Cập nhật nhanh biển số xe & tài xế để xuất riêng file `dd.mmm List chứng từ & BBGN PIONEER TPV.xlsx` đã lọc sạch sheet thừa.',
+            '- **Tác vụ 1 — Làm bộ chứng từ tờ khai xuất hàng:** Tự động trừ lùi Sổ Cái Tồn PO theo FIFO, tách bộ `-1` (Lô B) / `-2` (Lô V), đóng dấu PDF (`175pt`), căn chỉnh định dạng chuẩn (`dd.mmm`, phóng `55%`, font chữ ký chuẩn `16pt`/`30pt`, bảo toàn tuyệt đối chiều cao dòng gốc) và đóng gói trọn bộ `.zip`.',
+            '- **Tác vụ 2 — Xuất `List chứng từ & BBGN` (1 xe & nhiều xe `2, 3, 4... xe`):** Hỗ trợ tách nhiều xe theo tên lái xe và danh sách Pallet (`Chi tiết hàng XH <Lái xe>`, `TPV phôi in <Lái xe>`, `bbgn <Lái xe>`), sắp xếp mã A→Z, đóng khung theo nhóm, gạch chéo dòng trống trên phôi in và tự động bỏ tô màu nền (`No Fill`) các dòng dữ liệu.',
+            '- **Trải nghiệm Desktop nâng cao:** Tự mở toàn màn hình khi khởi động; hộp thoại chọn tệp gốc Windows chống lỗi khi vừa sửa & lưu Excel/WPS.',
             '',
             '### Kiểm tra toàn vẹn file (`SHA-256`):',
             '- `CustomsHub-TPV.exe`: `{SHA256}`'

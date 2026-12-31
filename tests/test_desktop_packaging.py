@@ -143,3 +143,101 @@ def test_build_clean_preserves_existing_portable_app_data(tmp_path: Path):
     assert (target_out / "PIONEER_TPV_Chung_Tu.exe").read_bytes() == b"NEW_EXE"
     assert ledger_file.is_file()
     assert ledger_file.read_bytes() == b"PRECIOUS_PO_LEDGER_DATA"
+
+
+def test_desktop_window_launches_maximized_and_refocus_preserves_maximized_state(
+    tmp_path: Path, monkeypatch
+):
+    import json
+    import types
+    from tpv_auto import desktop
+
+    created_kwargs: dict[str, object] = {}
+
+    class _FakeEventHook:
+        def __init__(self) -> None:
+            self.handlers: list = []
+
+        def __iadd__(self, fn):
+            self.handlers.append(fn)
+            return self
+
+    class _FakeEvents:
+        def __init__(self) -> None:
+            self.shown = _FakeEventHook()
+
+    class _FakeWin:
+        def __init__(self) -> None:
+            self.events = _FakeEvents()
+
+        def destroy(self) -> None:
+            pass
+
+    def _fake_create_window(**kwargs):
+        created_kwargs.update(kwargs)
+        return _FakeWin()
+
+    fake_webview = types.SimpleNamespace(
+        settings={},
+        create_window=_fake_create_window,
+        start=lambda *a, **kw: None,
+    )
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    real_pick = desktop.pick_server_port
+    real_focus = desktop._focus_existing_window_if_running
+    monkeypatch.setattr(desktop, "resolve_writable_app_data_dir", lambda: tmp_path / "app_data")
+    monkeypatch.setattr(desktop, "_focus_existing_window_if_running", lambda _ad: False)
+    monkeypatch.setattr(desktop, "pick_server_port", lambda preferred_port=8765: real_pick(0))
+
+    rc = desktop.main([])
+    assert rc == 0
+    assert created_kwargs.get("maximized") is True
+
+    # Also verify _focus_existing_window_if_running uses SW_MAXIMIZE (3) when not minimized,
+    # and SW_RESTORE (9) when minimized (IsIconic != 0)
+    app_data = tmp_path / "focus_app_data"
+    app_data.mkdir(parents=True, exist_ok=True)
+    port = pick_server_port(preferred_port=0)
+    srv = BackgroundUvicornServer(
+        app=create_app(
+            bundled_dir=tmp_path / "b",
+            jobs_root=tmp_path / "j",
+            ledger_dir=tmp_path / "l",
+        ),
+        port=port,
+    )
+    srv.start(timeout_sec=10.0)
+    try:
+        (app_data / "desktop_instance.json").write_text(
+            json.dumps({"pid": 99999, "port": port, "url": srv.base_url}),
+            encoding="utf-8",
+        )
+        show_calls: list[tuple[int, int]] = []
+
+        class _FakeUser32:
+            def __init__(self, iconic: int) -> None:
+                self._iconic = iconic
+
+            def FindWindowW(self, _cls, _title):
+                return 12345
+
+            def IsIconic(self, _hwnd):
+                return self._iconic
+
+            def ShowWindow(self, hwnd, cmd):
+                show_calls.append((hwnd, cmd))
+                return 1
+
+            def SetForegroundWindow(self, _hwnd):
+                return 1
+
+        monkeypatch.setattr(desktop, "_focus_existing_window_if_running", real_focus)
+        monkeypatch.setattr(desktop.ctypes, "windll", types.SimpleNamespace(user32=_FakeUser32(iconic=0)))
+        assert real_focus(app_data) is True
+        assert show_calls[-1] == (12345, 3)  # SW_MAXIMIZE, never un-maximizing via SW_RESTORE
+
+        monkeypatch.setattr(desktop.ctypes, "windll", types.SimpleNamespace(user32=_FakeUser32(iconic=1)))
+        assert real_focus(app_data) is True
+        assert show_calls[-1] == (12345, 9)  # SW_RESTORE from taskbar minimize
+    finally:
+        srv.stop()

@@ -29,8 +29,13 @@ from tpv_auto.fifo_po import (
     update_po_balance_workbook,
 )
 from tpv_auto.list_chung_tu import (
+    MultiTruckValidationError,
+    TruckAssignment,
     build_list_chung_tu_workbook,
     infer_list_chung_tu_filename,
+    inspect_list_chung_tu_pallets,
+    parse_pallet_spec,
+    resolve_unique_driver_names,
 )
 from tpv_auto.models import MasterItem, WarehousePackItem
 from tpv_auto.pdf_stamper import recalculate_and_export_pdf, recalculate_workbooks
@@ -43,6 +48,7 @@ from tpv_auto.readers import (
 )
 from tpv_auto.usd_words import usd_to_say_total
 from tpv_auto.workbook_builder import build_all_workbooks
+from tpv_auto.xlsx_preserve import load_workbook_preserving_row_heights
 
 def get_seed_bundled_dir() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -272,7 +278,7 @@ def list_catalog_items(bundled_dir: Path | None = None) -> list[dict]:
 def upsert_catalog_item(item: MasterItem, bundled_dir: Path | None = None) -> dict:
     bdir = ensure_bundled_dir(bundled_dir)
     tpl = bdir / "template_tong_hop.xlsx"
-    wb = openpyxl.load_workbook(tpl)
+    wb = load_workbook_preserving_row_heights(tpl)
     try:
         ws = wb["Tổng hợp"]
         target_r: int | None = None
@@ -315,7 +321,7 @@ def import_catalog_xlsx(uploaded_xlsx: Path, bundled_dir: Path | None = None) ->
         raise ValueError("Không tìm thấy dữ liệu danh mục trên sheet 'Tổng hợp' của file tải lên.")
 
     tpl = bdir / "template_tong_hop.xlsx"
-    wb = openpyxl.load_workbook(tpl)
+    wb = load_workbook_preserving_row_heights(tpl)
     try:
         ws = wb["Tổng hợp"]
         row_by_part: dict[str, int] = {}
@@ -356,7 +362,7 @@ def _write_generated_hang_xuat(
     pack_items: list[WarehousePackItem],
 ) -> Path:
     shutil.copy2(template_hx, out_hx)
-    wb = openpyxl.load_workbook(out_hx)
+    wb = load_workbook_preserving_row_heights(out_hx)
     try:
         ws = wb["HÀNG GIAO DO"] if "HÀNG GIAO DO" in wb.sheetnames else wb[wb.sheetnames[0]]
         style_snaps = [copy(ws.cell(4, c)) for c in range(1, 6)]
@@ -707,15 +713,138 @@ def _build_staged_job_zip(
     return tmp_zip, zip_path
 
 
-def execute_list_chung_tu_task(
+def _normalize_truck_inputs(
     truck_info: str,
+    trucks: list[dict] | None,
+) -> tuple[str, list[TruckAssignment] | None, int, list[dict]]:
+    if not trucks:
+        truck_clean = (truck_info or "").strip()
+        if not truck_clean:
+            raise MissingTruckInfoError()
+        drv = resolve_unique_driver_names([truck_clean])[0]
+        return (
+            truck_clean,
+            None,
+            1,
+            [{"truck_info": truck_clean, "driver_name": drv, "pallets": []}],
+        )
+
+    if len(trucks) == 1:
+        item = trucks[0] or {}
+        t_clean = str(item.get("truck_info") or truck_info or "").strip()
+        if not t_clean:
+            raise MissingTruckInfoError()
+        raw_pals = item.get("pallets")
+        has_pals = (
+            (isinstance(raw_pals, str) and bool(raw_pals.strip()))
+            or (isinstance(raw_pals, (list, tuple)) and len(raw_pals) > 0)
+        )
+        p_list = parse_pallet_spec(raw_pals) if has_pals else []
+        assignments = [TruckAssignment(truck_info=t_clean, pallets=tuple(p_list))] if p_list else None
+        drv = resolve_unique_driver_names([t_clean])[0]
+        return (
+            t_clean,
+            assignments,
+            1,
+            [{"truck_info": t_clean, "driver_name": drv, "pallets": p_list}],
+        )
+
+    assignments_out: list[TruckAssignment] = []
+    for idx, raw_item in enumerate(trucks, start=1):
+        item = raw_item or {}
+        t_clean = str(item.get("truck_info") or "").strip()
+        if not t_clean:
+            raise MissingTruckInfoError(
+                f"Vui lòng nhập thông tin biển số xe và tên lái xe cho Xe {idx}."
+            )
+        raw_pals = item.get("pallets")
+        has_pals = (
+            (isinstance(raw_pals, str) and bool(raw_pals.strip()))
+            or (isinstance(raw_pals, (list, tuple)) and len(raw_pals) > 0)
+        )
+        if not has_pals:
+            raise MultiTruckValidationError(
+                f"Vui lòng nhập hoặc chọn số Pallet cho Xe {idx} ({t_clean})."
+            )
+        try:
+            p_list = parse_pallet_spec(raw_pals)
+        except MultiTruckValidationError as exc:
+            raise MultiTruckValidationError(f"Xe {idx}: {exc}") from exc
+        assignments_out.append(TruckAssignment(truck_info=t_clean, pallets=tuple(p_list)))
+
+    drv_names = resolve_unique_driver_names([a.truck_info for a in assignments_out])
+    trucks_meta = [
+        {
+            "truck_info": a.truck_info,
+            "driver_name": drv,
+            "pallets": list(a.pallets),
+        }
+        for a, drv in zip(assignments_out, drv_names)
+    ]
+    truck_summary = f"{len(assignments_out)} xe: " + " · ".join(
+        f"{drv} ({len(a.pallets)}P)" for a, drv in zip(assignments_out, drv_names)
+    )
+    return truck_summary, assignments_out, len(assignments_out), trucks_meta
+
+
+def inspect_list_chung_tu_source(
     job_id: str | None = None,
     uploaded_xlsx: Path | None = None,
     jobs_root: Path | None = None,
 ) -> dict:
-    truck_clean = (truck_info or "").strip()
-    if not truck_clean:
-        raise MissingTruckInfoError()
+    jroot = jobs_root or (DEFAULT_APP_DATA_DIR / "jobs")
+    if uploaded_xlsx is not None:
+        if not uploaded_xlsx.is_file() or uploaded_xlsx.stat().st_size == 0:
+            raise MissingSourceError("File Excel nguồn tải lên đang bị rỗng (0 byte).")
+        info = inspect_list_chung_tu_pallets(uploaded_xlsx)
+        return {"ok": True, "mode": "upload", **info}
+
+    jid = job_id.strip() if job_id else ""
+    if not jid:
+        raise MissingSourceError()
+    if not _SAFE_ID_RE.fullmatch(jid):
+        raise InvalidJobIdError()
+
+    job_dir = jroot / jid
+    manifest_path = job_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise JobNotFoundError()
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    files_list = manifest.get("files", [])
+    outputs_dir = job_dir / "outputs"
+    bbgn_entry = next((f for f in files_list if f.get("key") == "bbgn"), None)
+    tong_hop_entry = next((f for f in files_list if f.get("key") == "tong_hop"), None)
+    if tong_hop_entry is not None and (outputs_dir / Path(tong_hop_entry["filename"]).name).is_file():
+        src_path = outputs_dir / Path(tong_hop_entry["filename"]).name
+    elif bbgn_entry is not None and (outputs_dir / Path(bbgn_entry["filename"]).name).is_file():
+        src_path = outputs_dir / Path(bbgn_entry["filename"]).name
+    else:
+        raise FileNotFoundError("Không tìm thấy file nguồn Tổng hợp / List chứng từ trong lô này.")
+
+    info = inspect_list_chung_tu_pallets(src_path)
+    return {
+        "ok": True,
+        "mode": "job",
+        "job_id": jid,
+        **info,
+        "saved_truck_info": manifest.get("list_chung_tu_truck_info") or "",
+        "saved_truck_count": manifest.get("list_chung_tu_truck_count") or 1,
+        "saved_trucks": manifest.get("list_chung_tu_trucks") or [],
+    }
+
+
+def execute_list_chung_tu_task(
+    truck_info: str = "",
+    job_id: str | None = None,
+    uploaded_xlsx: Path | None = None,
+    jobs_root: Path | None = None,
+    trucks: list[dict] | None = None,
+) -> dict:
+    truck_summary, assignments, truck_count, trucks_meta = _normalize_truck_inputs(
+        truck_info=truck_info,
+        trucks=trucks,
+    )
 
     jroot = jobs_root or (DEFAULT_APP_DATA_DIR / "jobs")
     jroot.mkdir(parents=True, exist_ok=True)
@@ -730,7 +859,12 @@ def execute_list_chung_tu_task(
         try:
             out_name = infer_list_chung_tu_filename(uploaded_xlsx)
             out_xlsx = task_dir / out_name
-            build_list_chung_tu_workbook(uploaded_xlsx, out_xlsx, truck_info=truck_clean)
+            build_list_chung_tu_workbook(
+                uploaded_xlsx,
+                out_xlsx,
+                truck_info=truck_summary if truck_count == 1 else "",
+                truck_assignments=assignments,
+            )
             recalculate_workbooks([out_xlsx])
             _verify_workbook_no_formula_errors(out_xlsx)
             size_bytes = out_xlsx.stat().st_size
@@ -740,7 +874,9 @@ def execute_list_chung_tu_task(
                 "task_id": task_id,
                 "filename": out_name,
                 "size_bytes": size_bytes,
-                "truck_info": truck_clean,
+                "truck_info": truck_summary,
+                "truck_count": truck_count,
+                "trucks": trucks_meta,
             }
             (task_dir / "meta.json").write_text(
                 json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -780,14 +916,21 @@ def execute_list_chung_tu_task(
     with tempfile.TemporaryDirectory(dir=job_dir, prefix="_lct_") as td:
         td_path = Path(td)
         staged_out = td_path / bbgn_path.name
-        build_list_chung_tu_workbook(src_path, staged_out, truck_info=truck_clean)
+        build_list_chung_tu_workbook(
+            src_path,
+            staged_out,
+            truck_info=truck_summary if truck_count == 1 else "",
+            truck_assignments=assignments,
+        )
         recalculate_workbooks([staged_out])
         _verify_workbook_no_formula_errors(staged_out)
 
         new_size = staged_out.stat().st_size
         bbgn_entry["size_bytes"] = new_size
-        manifest["truck_info"] = truck_clean
-        manifest["list_chung_tu_truck_info"] = truck_clean
+        manifest["truck_info"] = truck_summary
+        manifest["list_chung_tu_truck_info"] = truck_summary
+        manifest["list_chung_tu_truck_count"] = truck_count
+        manifest["list_chung_tu_trucks"] = trucks_meta
 
         zip_pair: tuple[Path, Path] | None = None
         if manifest.get("zip_filename"):
@@ -843,6 +986,8 @@ def execute_list_chung_tu_task(
         "job_id": jid,
         "filename": bbgn_path.name,
         "size_bytes": new_size,
-        "truck_info": truck_clean,
+        "truck_info": truck_summary,
+        "truck_count": truck_count,
+        "trucks": trucks_meta,
         "output_path": str(bbgn_path),
     }

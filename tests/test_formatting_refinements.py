@@ -1,7 +1,10 @@
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+import posixpath
 import shutil
+import xml.etree.ElementTree as ET
+import zipfile
 import openpyxl
 import pypdf
 
@@ -9,8 +12,44 @@ from tpv_auto.fifo_po import allocate_fifo_pos, build_declaration_sets
 from tpv_auto.models import ChiTietLine, MasterItem, PackingListLine
 from tpv_auto.pdf_stamper import recalculate_and_export_pdf
 from tpv_auto.readers import format_day_mon, prepare_daily_filenames, read_master_catalog
-from tpv_auto.sandbox_service import DEFAULT_BUNDLED_DIR
+from tpv_auto.sandbox_service import DEFAULT_BUNDLED_DIR, ensure_bundled_dir, upsert_catalog_item
 from tpv_auto.workbook_builder import build_all_workbooks
+
+_OOXML_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+
+def _read_effective_sheet_row_heights(
+    xlsx_path: Path,
+    sheet_name: str,
+) -> tuple[float, dict[int, tuple[float, str | None, str | None]]]:
+    with zipfile.ZipFile(xlsx_path, "r") as zf:
+        wb_xml = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels_xml = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+        rel_map: dict[str, str] = {}
+        for el in rels_xml:
+            tgt = el.attrib["Target"]
+            rel_map[el.attrib["Id"]] = (
+                tgt.lstrip("/")
+                if tgt.startswith("/")
+                else posixpath.normpath(posixpath.join("xl", tgt))
+            )
+        for sh in wb_xml.findall(f".//{_OOXML_NS}sheet"):
+            if sh.attrib.get("name") == sheet_name:
+                rid = next(v for k, v in sh.attrib.items() if k.endswith("}id"))
+                sxml = ET.fromstring(zf.read(rel_map[rid]))
+                sfp = sxml.find(f"{_OOXML_NS}sheetFormatPr")
+                def_ht = (
+                    float(sfp.attrib["defaultRowHeight"])
+                    if sfp is not None and "defaultRowHeight" in sfp.attrib
+                    else 15.0
+                )
+                rows: dict[int, tuple[float, str | None, str | None]] = {}
+                for r_el in sxml.findall(f".//{_OOXML_NS}row"):
+                    rn = int(r_el.attrib["r"])
+                    eff = float(r_el.attrib["ht"]) if "ht" in r_el.attrib else def_ht
+                    rows[rn] = (eff, r_el.attrib.get("ht"), r_el.attrib.get("customHeight"))
+                return def_ht, rows
+    raise KeyError(f"Sheet {sheet_name!r} not found in {xlsx_path}")
 
 
 def _extract_pdf_stamp_boxes(pdf_path: Path) -> list[tuple[float, float]]:
@@ -248,3 +287,58 @@ def test_customer_sales_contract_buyer_signature_fonts_and_row_heights(tmp_path)
             assert all(ws.cell(r, 8).value != "LUONG XUAN VINH" for r in range(20, ws.max_row + 1))
     finally:
         wb_xnk.close()
+
+
+def test_bundle_and_catalog_upsert_preserve_locked_default_row_heights(tmp_path: Path):
+    wb_paths = _build_sample_split_bundle(tmp_path, date(2027, 1, 5))
+    pdf_out = tmp_path / "TPV-VM270105.pdf"
+
+    recalculate_and_export_pdf(
+        workbooks_to_recalc=[
+            wb_paths["tong_hop"],
+            wb_paths["bbgn"],
+            wb_paths["xnk"],
+            wb_paths["khach_hang"],
+        ],
+        bbgn_copy_pair=None,
+        khach_hang_xlsx=wb_paths["khach_hang"],
+        tpv_root=DEFAULT_BUNDLED_DIR,
+        dau_xlsx=DEFAULT_BUNDLED_DIR / ".0 Dấu.xlsx",
+        pdf_out=pdf_out,
+        split_mode=True,
+    )
+
+    for key in ("tong_hop", "bbgn"):
+        _, bb_rows = _read_effective_sheet_row_heights(wb_paths[key], "bbgn ")
+        assert bb_rows[1][0] == 15.0 and bb_rows[1][2] == "1", f"{key} bbgn R1={bb_rows.get(1)}"
+        assert bb_rows[38][0] == 15.0 and bb_rows[38][2] == "1", f"{key} bbgn R38={bb_rows.get(38)}"
+        _, th_rows = _read_effective_sheet_row_heights(wb_paths[key], "Tổng hợp")
+        assert th_rows[59][0] == 15.0 and th_rows[59][2] == "1", f"{key} Tổng hợp R59={th_rows.get(59)}"
+
+    for key in ("xnk", "khach_hang"):
+        for inv_sheet in ("Invoice", "TPV-VM270105-1", "TPV-VM270105-2"):
+            _, inv_rows = _read_effective_sheet_row_heights(wb_paths[key], inv_sheet)
+            for r in (1, 2, 3, 4):
+                assert inv_rows[r][0] == 15.0 and inv_rows[r][2] == "1", (
+                    f"{key} [{inv_sheet}] R{r}={inv_rows.get(r)}"
+                )
+
+    bdir = ensure_bundled_dir(tmp_path / "custom_bundled")
+    upsert_catalog_item(
+        MasterItem(
+            part_no="TEST-NEW-01",
+            part_name="RING DAMPER",
+            spec="100*100",
+            unit_weight_g=Decimal("12.5"),
+            unit_price_usd=Decimal("0.15"),
+            std_pcs_per_ctn=200,
+        ),
+        bundled_dir=bdir,
+    )
+    tpl_saved = bdir / "template_tong_hop.xlsx"
+    _, tpl_bb = _read_effective_sheet_row_heights(tpl_saved, "bbgn ")
+    assert tpl_bb[1] == (15.0, "15", "1")
+    assert tpl_bb[38] == (15.0, "15", "1")
+    _, tpl_inv = _read_effective_sheet_row_heights(tpl_saved, "Invoice")
+    for r in (1, 2, 3, 4):
+        assert tpl_inv[r] == (15.0, "15", "1")

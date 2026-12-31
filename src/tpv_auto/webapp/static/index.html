@@ -307,6 +307,14 @@
           <div id="lct-source-upload-wrap" class="lct-source-box" hidden>
             <div class="field">
               <label for="file-list-ct-source">File Excel nguồn (<code>.xlsx</code> / <code>.xlsm</code>) <span class="req" aria-hidden="true">*</span></label>
+              <div class="lct-upload-actions">
+                <button type="button" id="btn-pick-lct-source" class="btn-slot btn-slot-primary">
+                  Chọn file Excel từ máy
+                </button>
+                <button type="button" id="btn-clear-lct-source" class="btn-slot btn-slot-ghost" hidden>
+                  Bỏ chọn
+                </button>
+              </div>
               <input
                 type="file"
                 id="file-list-ct-source"
@@ -316,14 +324,40 @@
                 aria-describedby="help-list-ct-file"
               >
               <span id="help-list-ct-file" class="field-help">
-                Nhận file <code>Tổng hợp chi tiết xuất hàng (.xlsx)</code> hoặc <code>List chứng từ &amp; BBGN (.xlsx)</code> cần sửa số xe.
+                Nhận file <code>Tổng hợp chi tiết xuất hàng (.xlsx)</code> hoặc <code>List chứng từ &amp; BBGN (.xlsx)</code> cần làm / tách xe.
               </span>
               <span id="name-list-ct-source" class="slot-filename" hidden></span>
             </div>
           </div>
 
-          <fieldset class="fieldset-clean lct-truck-fieldset">
-            <legend class="fieldset-legend">Thông tin xe &amp; lái xe</legend>
+          <fieldset class="fieldset-clean lct-truck-count-fieldset">
+            <legend class="fieldset-legend">Số lượng xe đóng hàng</legend>
+            <div class="lct-count-toolbar">
+              <div id="lct-truck-count-pills" class="lct-count-pills" role="group" aria-label="Chọn nhanh số lượng xe">
+                <button type="button" class="lct-count-pill is-active" data-truck-count="1" aria-pressed="true">1 xe</button>
+                <button type="button" class="lct-count-pill" data-truck-count="2" aria-pressed="false">2 xe</button>
+                <button type="button" class="lct-count-pill" data-truck-count="3" aria-pressed="false">3 xe</button>
+                <button type="button" class="lct-count-pill" data-truck-count="4" aria-pressed="false">4 xe</button>
+              </div>
+              <div class="lct-count-extra">
+                <label for="select-lct-truck-count" class="visually-hidden">Chọn số xe</label>
+                <select id="select-lct-truck-count" aria-label="Số lượng xe đóng chung lô hàng">
+                  <option value="1" selected>1 xe</option>
+                  <option value="2">2 xe</option>
+                  <option value="3">3 xe</option>
+                  <option value="4">4 xe</option>
+                  <option value="5">5 xe</option>
+                  <option value="6">6 xe</option>
+                  <option value="7">7 xe</option>
+                  <option value="8">8 xe</option>
+                </select>
+                <button type="button" id="btn-lct-add-truck" class="btn-xs" title="Thêm 1 xe nữa vào lô hàng">+ Thêm xe</button>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset id="lct-single-truck-wrap" class="fieldset-clean lct-truck-fieldset">
+            <legend class="fieldset-legend">Thông tin xe &amp; lái xe (1 xe)</legend>
             <div class="field">
               <label for="input-truck-info">Biển số xe &amp; lái xe <span class="req" aria-hidden="true">*</span></label>
               <input
@@ -343,6 +377,31 @@
                 Dán nguyên chuỗi biển số &amp; tên lái xe. Ứng dụng tự xóa <code>Invoice</code> / <code>Packing list</code> / <code>SALES CONTRACT</code>, điền số xe vào <code>Chi tiết (Cột I)</code>, <code>TPV phôi in (C2)</code> và <code>bbgn (E3/E40)</code>, sắp xếp mã A→Z, đóng khung theo nhóm và gạch chéo dòng trống trên <code>TPV phôi in</code>.
               </p>
             </div>
+          </fieldset>
+
+          <fieldset id="lct-multi-truck-wrap" class="fieldset-clean lct-truck-fieldset" hidden>
+            <legend class="fieldset-legend">Phân bổ biển số xe, lái xe &amp; số Pallet từng xe</legend>
+
+            <div id="lct-pallet-summary-bar" class="lct-pallet-summary-bar">
+              <div class="lct-pallet-summary-top">
+                <span id="lct-pallet-source-info" class="lct-pallet-source-text">Đang kiểm tra danh sách Pallet từ file gốc...</span>
+                <span id="lct-pallet-coverage-badge" class="pill pill-neutral">Chưa kiểm tra</span>
+              </div>
+              <div id="lct-pallet-chips-wrap" class="lct-pallet-chips-wrap" hidden>
+                <div class="lct-pallet-chips-head">
+                  <span id="lct-active-truck-chip-hint" class="field-help">
+                    Bấm vào ô Pallet bên dưới để gán nhanh cho <strong>Xe 1</strong> (hoặc gõ trực tiếp dạng <code>2, 6-10, 14-21</code> hay <code>13+5+3+1</code>):
+                  </span>
+                </div>
+                <div id="lct-pallet-chips-grid" class="lct-pallet-chips-grid"></div>
+              </div>
+            </div>
+
+            <div id="lct-multi-truck-rows" class="lct-multi-truck-rows"></div>
+
+            <p class="field-help lct-multi-help">
+              Ứng dụng tự lấy tên lái xe (VD: <code>Dũng</code>, <code>Huy</code>) để tách riêng bộ 3 sheet <code>Chi tiết hàng XH &lt;Tên&gt;</code>, <code>TPV phôi in &lt;Tên&gt;</code>, <code>bbgn &lt;Tên&gt;</code> cho từng xe, giữ sheet gốc <code>Chi tiết hàng XH</code> và thực hiện đầy đủ sắp xếp A→Z, đóng khung, gạch chéo phôi in &amp; tính Pallet/thùng nhựa cho từng xe.
+            </p>
           </fieldset>
 
           <button type="submit" id="btn-generate-list-ct" class="btn btn-primary btn-block">

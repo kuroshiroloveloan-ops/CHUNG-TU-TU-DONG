@@ -592,3 +592,183 @@ def test_execute_list_chung_tu_rollback_ignores_zip_restore_oserror(
     assert calls == 5
     assert bbgn_path.read_bytes() == orig_bbgn_bytes
     assert manifest_path.read_bytes() == orig_manifest_bytes
+
+
+def test_api_list_chung_tu_inspect_pallets_and_multi_truck_job_mode(tmp_path: Path) -> None:
+    jobs_root = tmp_path / "jobs"
+    job_id = "20270105_120010_multitruck"
+    job_dir, zip_path = _stage_job_folder(jobs_root, job_id, date(2027, 1, 5))
+
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=jobs_root,
+        ledger_dir=tmp_path / "ledger",
+    )
+    client = TestClient(app)
+
+    r_insp = client.post("/api/list-chung-tu/inspect-pallets", data={"job_id": job_id})
+    assert r_insp.status_code == 200, r_insp.text
+    insp = r_insp.json()
+    assert insp["ok"] is True
+    assert insp["total_pallets"] == 2
+    assert insp["total_ctns"] == 20
+    assert [p["pallet_no"] for p in insp["pallets"]] == [1, 2]
+
+    trucks_payload = [
+        {"truck_info": "99H-04800     Mr Dũng", "pallets": "2"},
+        {"truck_info": "99H-18761      Mr Huy", "pallets": "1"},
+    ]
+    r_gen = client.post(
+        "/api/list-chung-tu/generate",
+        data={
+            "job_id": job_id,
+            "trucks_json": json.dumps(trucks_payload, ensure_ascii=False),
+        },
+    )
+    assert r_gen.status_code == 200, r_gen.text
+    gen = r_gen.json()
+    assert gen["ok"] is True
+    assert gen["truck_count"] == 2
+    assert gen["truck_info"] == "2 xe: Dũng (1P) · Huy (1P)"
+
+    r_dl = client.get(gen["download_url"])
+    assert r_dl.status_code == 200
+    _assert_no_formula_errors_bytes(r_dl.content, gen["filename"])
+
+    wb_v = openpyxl.load_workbook(io.BytesIO(r_dl.content), data_only=True)
+    try:
+        assert wb_v.sheetnames == [
+            "Tổng hợp",
+            "Chi tiết hàng XH",
+            "Chi tiết hàng XH Dũng",
+            "TPV phôi in Dũng",
+            "bbgn Dũng",
+            "Chi tiết hàng XH Huy",
+            "TPV phôi in Huy",
+            "bbgn Huy",
+        ]
+        assert wb_v["bbgn Dũng"]["E18"].value == "1 pallet gỗ"
+        assert wb_v["bbgn Huy"]["E18"].value == "1 pallet gỗ"
+        assert wb_v["TPV phôi in Dũng"]["F42"].value == 10
+        assert wb_v["TPV phôi in Huy"]["F42"].value == 10
+    finally:
+        wb_v.close()
+
+    # ZIP archive updated with the 8-sheet multi-truck workbook
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        z_wb = openpyxl.load_workbook(io.BytesIO(zf.read(gen["filename"])), data_only=False)
+        try:
+            assert len(z_wb.sheetnames) == 8
+        finally:
+            z_wb.close()
+
+    # /api/jobs and re-inspection expose saved multi-truck assignments
+    r_jobs = client.get("/api/jobs")
+    job_item = next(j for j in r_jobs.json()["jobs"] if j["job_id"] == job_id)
+    assert job_item["list_chung_tu_truck_count"] == 2
+    assert len(job_item["list_chung_tu_trucks"]) == 2
+
+    r_insp2 = client.post("/api/list-chung-tu/inspect-pallets", data={"job_id": job_id})
+    assert r_insp2.status_code == 200
+    assert r_insp2.json()["saved_truck_count"] == 2
+    assert r_insp2.json()["saved_trucks"][0]["driver_name"] == "Dũng"
+    assert r_insp2.json()["saved_trucks"][0]["pallets"] == [2]
+    assert os.path.isdir(job_dir)
+
+
+def test_api_list_chung_tu_multi_truck_token_upload_and_validation_errors(tmp_path: Path) -> None:
+    upload_src = tmp_path / "08.Jan_multi.xlsx"
+    shutil.copy2(DEFAULT_BUNDLED_DIR / "template_tong_hop.xlsx", upload_src)
+    wb_in = openpyxl.load_workbook(upload_src)
+    try:
+        wb_in["Chi tiết hàng XH hàng ngày"]["K1"].value = datetime(2027, 1, 8, 0, 0)
+        wb_in["bbgn "]["D4"].value = datetime(2027, 1, 8, 0, 0)
+        wb_in.save(upload_src)
+    finally:
+        wb_in.close()
+
+    app = create_app(
+        bundled_dir=tmp_path / "bundled",
+        jobs_root=tmp_path / "jobs",
+        ledger_dir=tmp_path / "ledger",
+        pick_file_callback=lambda slot: upload_src,
+    )
+    client = TestClient(app)
+
+    r_pick = client.post("/api/desktop/pick-file", data={"slot": "list_ct_source"})
+    assert r_pick.status_code == 200
+    tok = r_pick.json()["token"]
+
+    r_insp = client.post("/api/list-chung-tu/inspect-pallets", data={"file_token": tok})
+    assert r_insp.status_code == 200, r_insp.text
+    total_p = r_insp.json()["total_pallets"]
+    assert total_p == 21
+
+    # Missing truck_info on Truck 2 -> 422 MISSING_TRUCK_INFO
+    r_miss_trk = client.post(
+        "/api/list-chung-tu/generate",
+        data={
+            "file_token": tok,
+            "trucks_json": json.dumps(
+                [
+                    {"truck_info": "99H-04800 Mr Dũng", "pallets": "1-10"},
+                    {"truck_info": "   ", "pallets": "11-21"},
+                ]
+            ),
+        },
+    )
+    assert r_miss_trk.status_code == 422
+    assert r_miss_trk.json()["error_code"] == "MISSING_TRUCK_INFO"
+
+    # Overlapping pallets -> 422 INVALID_TRUCK_PALLETS
+    r_dup = client.post(
+        "/api/list-chung-tu/generate",
+        data={
+            "file_token": tok,
+            "trucks_json": json.dumps(
+                [
+                    {"truck_info": "99H-04800 Mr Dũng", "pallets": "1-12"},
+                    {"truck_info": "99H-18761 Mr Huy", "pallets": "12-21"},
+                ]
+            ),
+        },
+    )
+    assert r_dup.status_code == 422
+    assert r_dup.json()["error_code"] == "INVALID_TRUCK_PALLETS"
+
+    # Unassigned pallets -> 422 INVALID_TRUCK_PALLETS
+    r_unassigned = client.post(
+        "/api/list-chung-tu/generate",
+        data={
+            "file_token": tok,
+            "trucks_json": json.dumps(
+                [
+                    {"truck_info": "99H-04800 Mr Dũng", "pallets": "1-10"},
+                    {"truck_info": "99H-18761 Mr Huy", "pallets": "11-20"},
+                ]
+            ),
+        },
+    )
+    assert r_unassigned.status_code == 422
+    assert r_unassigned.json()["error_code"] == "INVALID_TRUCK_PALLETS"
+
+    # Valid 2-truck generation via file_token
+    r_ok = client.post(
+        "/api/list-chung-tu/generate",
+        data={
+            "file_token": tok,
+            "trucks_json": json.dumps(
+                [
+                    {"truck_info": "99H-04800 Mr Dũng", "pallets": "2, 6-10, 14-21"},
+                    {"truck_info": "99H-18761 Mr Huy", "pallets": "13+5+3+1+4+11+12"},
+                ]
+            ),
+        },
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    ok_data = r_ok.json()
+    assert ok_data["filename"] == "08.Jan List chứng từ & BBGN PIONEER TPV.xlsx"
+    assert ok_data["truck_count"] == 2
+    r_file = client.get(ok_data["download_url"])
+    assert r_file.status_code == 200
+    _assert_no_formula_errors_bytes(r_file.content, ok_data["filename"])

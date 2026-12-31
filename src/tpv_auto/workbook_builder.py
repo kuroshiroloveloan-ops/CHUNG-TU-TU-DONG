@@ -19,6 +19,7 @@ from tpv_auto.models import (
 )
 from tpv_auto.readers import format_day_mon
 from tpv_auto.usd_words import usd_to_say_total
+from tpv_auto.xlsx_preserve import load_workbook_preserving_row_heights
 
 
 @dataclass
@@ -630,7 +631,7 @@ def _build_standalone_declaration_workbook(
     catalog: dict[str, MasterItem],
     is_customer: bool,
 ) -> Path:
-    wb = openpyxl.load_workbook(template_tong_hop_path)
+    wb = load_workbook_preserving_row_heights(template_tong_hop_path)
     try:
         # Keep only the 3 base template sheets ('Invoice', 'Packing list', 'SALES CONTRACT')
         for sname in list(wb.sheetnames):
@@ -758,7 +759,7 @@ def build_all_workbooks(
     )
 
     # Update daily master workbook (<D>.<Mon> Tổng hợp chi tiết xuất hàng PIONEER TPV.xlsx)
-    wb_th = openpyxl.load_workbook(tong_hop_path)
+    wb_th = load_workbook_preserving_row_heights(tong_hop_path)
     try:
         total_pallets = len({l.pallet_no for l in pl_lines})
         _update_chi_tiet_and_bbgn(wb_th, delivery_date, invoice_base_no, chi_tiet, total_pallets)

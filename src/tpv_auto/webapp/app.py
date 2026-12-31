@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 from urllib.parse import quote
+import uuid
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -27,6 +28,7 @@ from tpv_auto.file_inspectors import (
     inspect_schedule_detail,
     inspect_warehouse_detail,
 )
+from tpv_auto.list_chung_tu import MultiTruckValidationError
 from tpv_auto.models import MasterItem
 from tpv_auto.po_ledger import (
     ACTIVE_XLSX_NAME,
@@ -59,6 +61,7 @@ from tpv_auto.sandbox_service import (
     execute_list_chung_tu_task,
     execute_sandbox_job,
     import_catalog_xlsx,
+    inspect_list_chung_tu_source,
     list_catalog_items,
     preview_sandbox_job,
     upsert_catalog_item,
@@ -122,6 +125,16 @@ def _domain_error_response(exc: Exception) -> JSONResponse:
             content={
                 "ok": False,
                 "error_code": "MISSING_TRUCK_INFO",
+                "message": str(exc),
+                "details": {},
+            },
+        )
+    if isinstance(exc, MultiTruckValidationError):
+        return JSONResponse(
+            status_code=422,
+            content={
+                "ok": False,
+                "error_code": "INVALID_TRUCK_PALLETS",
                 "message": str(exc),
                 "details": {},
             },
@@ -276,6 +289,7 @@ def create_app(
     app_data_dir: Path | None = None,
     icon_path: Path | None = None,
     restart_callback: Callable[[Path], None] | None = None,
+    pick_file_callback: Callable[[str], Path | None] | None = None,
 ) -> FastAPI:
     adata = app_data_dir or DEFAULT_APP_DATA_DIR
     adata.mkdir(parents=True, exist_ok=True)
@@ -285,6 +299,57 @@ def create_app(
     jroot.mkdir(parents=True, exist_ok=True)
     ldir = ledger_dir or (adata / "po_ledger")
     ldir.mkdir(parents=True, exist_ok=True)
+
+    _local_files_lock = threading.Lock()
+    _registered_local_files: dict[str, Path] = {}
+
+    def _register_picked_file(picked_path: Path) -> dict:
+        resolved = picked_path.resolve()
+        with _local_files_lock:
+            token = next((k for k, v in _registered_local_files.items() if v == resolved), None)
+            if token is None:
+                token = uuid.uuid4().hex
+                _registered_local_files[token] = resolved
+        st = resolved.stat()
+        return {
+            "ok": True,
+            "cancelled": False,
+            "token": token,
+            "name": resolved.name,
+            "size": st.st_size,
+        }
+
+    def _stage_upload_or_token(
+        upload: UploadFile | None,
+        token: str | None,
+        dst_dir: Path,
+        fallback_name: str,
+    ) -> tuple[Path | None, str | None, bool]:
+        if upload is not None and bool(upload.filename):
+            saved = _save_upload(upload, dst_dir, fallback_name)
+            return saved, (upload.filename or (saved.name if saved else fallback_name)), True
+
+        tok = (token or "").strip()
+        if tok:
+            with _local_files_lock:
+                src_path = _registered_local_files.get(tok)
+            if src_path is None:
+                raise MissingSourceError(
+                    "Phiên liên kết tệp đã hết hạn hoặc ứng dụng vừa khởi động lại. Vui lòng bấm 'Tải file lên' để chọn lại tệp."
+                )
+            if not src_path.is_file():
+                raise MissingSourceError(
+                    f"Không tìm thấy tệp '{src_path.name}' trên ổ đĩa (có thể đã bị đổi tên hoặc di chuyển). Vui lòng chọn lại tệp."
+                )
+            if src_path.stat().st_size == 0:
+                return None, src_path.name, True
+            slot_dir = dst_dir / f"tok_{uuid.uuid4().hex[:8]}"
+            slot_dir.mkdir(parents=True, exist_ok=True)
+            staged = slot_dir / src_path.name
+            shutil.copy2(src_path, staged)
+            return staged, src_path.name, True
+
+        return None, None, False
 
     app = FastAPI(
         title="CustomsHub — Hệ Thống Chứng Từ Xuất Hàng",
@@ -317,10 +382,36 @@ def create_app(
             "ok": True,
             "version": updater_service.format_short_version(__version__),
             "frozen": bool(getattr(sys, "frozen", False)),
+            "native_file_dialog": pick_file_callback is not None,
             "catalog_count": _fast_catalog_count(),
             "ledger_initialized": (ldir / ACTIVE_XLSX_NAME).is_file(),
             "today": date.today().isoformat(),
         }
+
+    @app.post("/api/desktop/pick-file")
+    def desktop_pick_file(slot: str = Form("")) -> JSONResponse:
+        if pick_file_callback is None:
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "ok": False,
+                    "error_code": "NO_NATIVE_DIALOG",
+                    "message": "Chế độ trình duyệt không hỗ trợ hộp thoại chọn tệp gốc.",
+                },
+            )
+        chosen = pick_file_callback(slot.strip())
+        if chosen is None:
+            return JSONResponse(content={"ok": True, "cancelled": True})
+        if not chosen.is_file():
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "error_code": "MISSING_SOURCE",
+                    "message": f"Không tìm thấy tệp đã chọn: {chosen.name}",
+                },
+            )
+        return JSONResponse(content=_register_picked_file(chosen))
 
     @app.get("/api/app-icon.ico")
     def get_app_icon() -> FileResponse:
@@ -425,9 +516,15 @@ def create_app(
         return {"ok": True, **res}
 
     @app.post("/api/catalog/import")
-    def import_catalog(file: UploadFile = File(...)) -> dict:
+    def import_catalog(
+        file: UploadFile | None = File(None),
+        file_token: str | None = Form(None),
+    ) -> dict:
         with tempfile.TemporaryDirectory(prefix="tpv_cat_") as td:
-            saved = _save_upload(file, Path(td), "tong_hop.xlsx")
+            try:
+                saved, _, _ = _stage_upload_or_token(file, file_token, Path(td), "tong_hop.xlsx")
+            except MissingSourceError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             if saved is None:
                 raise HTTPException(status_code=400, detail="Chưa chọn file Tổng hợp (.xlsx).")
             try:
@@ -445,34 +542,40 @@ def create_app(
             return get_po_ledger_detail(ldir, catalog=catalog)
 
     @app.post("/api/po-ledger/init")
-    def po_ledger_init(file: UploadFile = File(...)) -> JSONResponse:
+    def po_ledger_init(
+        file: UploadFile | None = File(None),
+        file_token: str | None = Form(None),
+    ) -> JSONResponse:
         with tempfile.TemporaryDirectory(prefix="tpv_po_init_") as td:
-            saved = _save_upload(file, Path(td), "po_balance.xlsx")
-            if saved is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={"ok": False, "error_code": "MISSING_FILE", "message": "Chưa chọn file Sổ Tồn PO."},
-                )
             try:
+                saved, src_name, _ = _stage_upload_or_token(file, file_token, Path(td), "po_balance.xlsx")
+                if saved is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={"ok": False, "error_code": "MISSING_FILE", "message": "Chưa chọn file Sổ Tồn PO."},
+                    )
                 with _COM_GENERATION_LOCK:
-                    init_po_ledger(saved, ldir, source_filename=file.filename or saved.name)
+                    init_po_ledger(saved, ldir, source_filename=src_name or saved.name)
                     catalog = read_master_catalog(bdir / "template_tong_hop.xlsx")
                     return JSONResponse(content=get_po_ledger_detail(ldir, catalog=catalog))
             except Exception as exc:
                 return _domain_error_response(exc)
 
     @app.post("/api/po-ledger/append-new")
-    def po_ledger_append_new(file: UploadFile = File(...)) -> JSONResponse:
+    def po_ledger_append_new(
+        file: UploadFile | None = File(None),
+        file_token: str | None = Form(None),
+    ) -> JSONResponse:
         with tempfile.TemporaryDirectory(prefix="tpv_po_app_") as td:
-            saved = _save_upload(file, Path(td), "new_po.xlsx")
-            if saved is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={"ok": False, "error_code": "MISSING_FILE", "message": "Chưa chọn file PO mới."},
-                )
             try:
+                saved, src_name, _ = _stage_upload_or_token(file, file_token, Path(td), "new_po.xlsx")
+                if saved is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={"ok": False, "error_code": "MISSING_FILE", "message": "Chưa chọn file PO mới."},
+                    )
                 with _COM_GENERATION_LOCK:
-                    res = append_new_pos_to_ledger(saved, ldir, source_filename=file.filename or saved.name)
+                    res = append_new_pos_to_ledger(saved, ldir, source_filename=src_name or saved.name)
                 return JSONResponse(content=res)
             except Exception as exc:
                 return _domain_error_response(exc)
@@ -512,20 +615,23 @@ def create_app(
     @app.post("/api/po-ledger/reconcile")
     def po_ledger_reconcile(
         cutoff_date: str | None = Form(None),
-        file: UploadFile = File(...),
+        file: UploadFile | None = File(None),
+        file_token: str | None = Form(None),
     ) -> JSONResponse:
         with tempfile.TemporaryDirectory(prefix="tpv_po_rec_") as td:
-            saved = _save_upload(file, Path(td), "customer_po_balance.xlsx")
-            if saved is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={"ok": False, "error_code": "MISSING_FILE", "message": "Chưa chọn file PO balance của khách."},
-                )
             try:
+                saved, src_name, _ = _stage_upload_or_token(
+                    file, file_token, Path(td), "customer_po_balance.xlsx"
+                )
+                if saved is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={"ok": False, "error_code": "MISSING_FILE", "message": "Chưa chọn file PO balance của khách."},
+                    )
                 if cutoff_date and cutoff_date.strip():
                     cutoff_dt = date.fromisoformat(cutoff_date.strip())
                 else:
-                    detected = detect_po_cutoff_date(file.filename or saved.name)
+                    detected = detect_po_cutoff_date(src_name or saved.name)
                     if detected is None:
                         return JSONResponse(
                             status_code=422,
@@ -542,7 +648,7 @@ def create_app(
                         uploaded_path=saved,
                         ledger_dir=ldir,
                         cutoff_date=cutoff_dt,
-                        source_filename=file.filename or saved.name,
+                        source_filename=src_name or saved.name,
                     )
                 return JSONResponse(content=res)
             except Exception as exc:
@@ -580,21 +686,22 @@ def create_app(
     @app.post("/api/inspect-file")
     def inspect_uploaded_file(
         kind: str = Form(...),
-        file: UploadFile = File(...),
+        file: UploadFile | None = File(None),
+        file_token: str | None = Form(None),
     ) -> JSONResponse:
         with tempfile.TemporaryDirectory(prefix="tpv_insp_") as td:
-            saved = _save_upload(file, Path(td), "upload.xlsx")
-            if saved is None:
-                return JSONResponse(
-                    status_code=400, content={"ok": False, "message": "File tải lên trống."}
-                )
             try:
+                saved, src_name, _ = _stage_upload_or_token(file, file_token, Path(td), "upload.xlsx")
+                if saved is None:
+                    return JSONResponse(
+                        status_code=400, content={"ok": False, "message": "File tải lên trống."}
+                    )
                 if kind == "warehouse":
                     return JSONResponse(content=inspect_warehouse_detail(saved))
                 if kind == "schedule":
                     return JSONResponse(content=inspect_schedule_detail(saved))
                 if kind == "po_cutoff":
-                    dt = detect_po_cutoff_date(file.filename or saved.name)
+                    dt = detect_po_cutoff_date(src_name or saved.name)
                     return JSONResponse(
                         content={
                             "ok": True,
@@ -611,9 +718,13 @@ def create_app(
         delivery_date: str = Form(...),
         doc_date: str | None = Form(None),
         po_balance: UploadFile | None = File(None),
-        warehouse: UploadFile = File(...),
+        po_balance_token: str | None = Form(None),
+        warehouse: UploadFile | None = File(None),
+        warehouse_token: str | None = Form(None),
         schedule: UploadFile | None = File(None),
+        schedule_token: str | None = Form(None),
         tong_hop: UploadFile | None = File(None),
+        tong_hop_token: str | None = Form(None),
     ) -> JSONResponse:
         try:
             deliv_dt = date.fromisoformat(delivery_date.strip())
@@ -631,32 +742,35 @@ def create_app(
 
         with tempfile.TemporaryDirectory(prefix="tpv_prev_") as td:
             tdir = Path(td)
-            explicit_po_sent = po_balance is not None and bool(po_balance.filename)
-            po_p = _save_upload(po_balance, tdir, "po_balance.xlsx")
-            if explicit_po_sent and po_p is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "ok": False,
-                        "error_code": "EMPTY_PO_FILE",
-                        "message": "File Sổ Tồn PO đính kèm đang bị rỗng (0 byte).",
-                        "details": {},
-                    },
-                )
-            wh_p = _save_upload(warehouse, tdir, "warehouse.xlsm")
-            sc_p = _save_upload(schedule, tdir, "schedule.xlsx")
-            th_p = _save_upload(tong_hop, tdir, "tong_hop_override.xlsx")
-            if wh_p is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "ok": False,
-                        "error_code": "MISSING_FILES",
-                        "message": "Vui lòng chọn File 2: Chi tiết đóng gói xuất hàng của Kho.",
-                        "details": {},
-                    },
-                )
             try:
+                po_p, _, explicit_po_sent = _stage_upload_or_token(
+                    po_balance, po_balance_token, tdir, "po_balance.xlsx"
+                )
+                if explicit_po_sent and po_p is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "ok": False,
+                            "error_code": "EMPTY_PO_FILE",
+                            "message": "File Sổ Tồn PO đính kèm đang bị rỗng (0 byte).",
+                            "details": {},
+                        },
+                    )
+                wh_p, _, _ = _stage_upload_or_token(warehouse, warehouse_token, tdir, "warehouse.xlsm")
+                sc_p, _, _ = _stage_upload_or_token(schedule, schedule_token, tdir, "schedule.xlsx")
+                th_p, _, _ = _stage_upload_or_token(
+                    tong_hop, tong_hop_token, tdir, "tong_hop_override.xlsx"
+                )
+                if wh_p is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "ok": False,
+                            "error_code": "MISSING_FILES",
+                            "message": "Vui lòng chọn File 2: Chi tiết đóng gói xuất hàng của Kho.",
+                            "details": {},
+                        },
+                    )
                 if po_p is None:
                     with _COM_GENERATION_LOCK:
                         active_xlsx = get_active_ledger_xlsx(ldir)
@@ -681,9 +795,13 @@ def create_app(
         delivery_date: str = Form(...),
         doc_date: str | None = Form(None),
         po_balance: UploadFile | None = File(None),
-        warehouse: UploadFile = File(...),
+        po_balance_token: str | None = Form(None),
+        warehouse: UploadFile | None = File(None),
+        warehouse_token: str | None = Form(None),
         schedule: UploadFile | None = File(None),
+        schedule_token: str | None = Form(None),
         tong_hop: UploadFile | None = File(None),
+        tong_hop_token: str | None = Form(None),
     ) -> JSONResponse:
         try:
             deliv_dt = date.fromisoformat(delivery_date.strip())
@@ -701,33 +819,36 @@ def create_app(
 
         with tempfile.TemporaryDirectory(prefix="tpv_gen_") as td:
             tdir = Path(td)
-            explicit_po_sent = po_balance is not None and bool(po_balance.filename)
-            po_p = _save_upload(po_balance, tdir, "po_balance.xlsx")
-            if explicit_po_sent and po_p is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "ok": False,
-                        "error_code": "EMPTY_PO_FILE",
-                        "message": "File Sổ Tồn PO đính kèm đang bị rỗng (0 byte).",
-                        "details": {},
-                    },
-                )
-            wh_p = _save_upload(warehouse, tdir, "warehouse.xlsm")
-            sc_p = _save_upload(schedule, tdir, "schedule.xlsx")
-            th_p = _save_upload(tong_hop, tdir, "tong_hop_override.xlsx")
-            if wh_p is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "ok": False,
-                        "error_code": "MISSING_FILES",
-                        "message": "Vui lòng chọn File 2: Chi tiết đóng gói xuất hàng của Kho.",
-                        "details": {},
-                    },
-                )
-            use_active_ledger = po_p is None
             try:
+                po_p, _, explicit_po_sent = _stage_upload_or_token(
+                    po_balance, po_balance_token, tdir, "po_balance.xlsx"
+                )
+                if explicit_po_sent and po_p is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "ok": False,
+                            "error_code": "EMPTY_PO_FILE",
+                            "message": "File Sổ Tồn PO đính kèm đang bị rỗng (0 byte).",
+                            "details": {},
+                        },
+                    )
+                wh_p, _, _ = _stage_upload_or_token(warehouse, warehouse_token, tdir, "warehouse.xlsm")
+                sc_p, _, _ = _stage_upload_or_token(schedule, schedule_token, tdir, "schedule.xlsx")
+                th_p, _, _ = _stage_upload_or_token(
+                    tong_hop, tong_hop_token, tdir, "tong_hop_override.xlsx"
+                )
+                if wh_p is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "ok": False,
+                            "error_code": "MISSING_FILES",
+                            "message": "Vui lòng chọn File 2: Chi tiết đóng gói xuất hàng của Kho.",
+                            "details": {},
+                        },
+                    )
+                use_active_ledger = po_p is None
                 with _COM_GENERATION_LOCK:
                     if use_active_ledger:
                         active_xlsx = get_active_ledger_xlsx(ldir)
@@ -759,18 +880,84 @@ def create_app(
             except Exception as exc:
                 return _domain_error_response(exc)
 
+    @app.post("/api/list-chung-tu/inspect-pallets")
+    def inspect_list_chung_tu_pallets_endpoint(
+        job_id: str | None = Form(None),
+        file: UploadFile | None = File(None),
+        file_token: str | None = Form(None),
+    ) -> JSONResponse:
+        with tempfile.TemporaryDirectory(prefix="tpv_lct_insp_") as td:
+            try:
+                saved_xlsx, _, explicit_file_sent = _stage_upload_or_token(
+                    file, file_token, Path(td), "source.xlsx"
+                )
+            except Exception as exc:
+                return _domain_error_response(exc)
+            if explicit_file_sent and saved_xlsx is None:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "ok": False,
+                        "error_code": "EMPTY_FILE",
+                        "message": "File Excel nguồn tải lên đang bị rỗng (0 byte).",
+                        "details": {},
+                    },
+                )
+            job_id_clean = job_id.strip() if job_id and job_id.strip() else None
+            if saved_xlsx is None and job_id_clean is None:
+                return _domain_error_response(MissingSourceError())
+            try:
+                res = inspect_list_chung_tu_source(
+                    job_id=None if saved_xlsx is not None else job_id_clean,
+                    uploaded_xlsx=saved_xlsx,
+                    jobs_root=jroot,
+                )
+                return JSONResponse(content=res)
+            except Exception as exc:
+                return _domain_error_response(exc)
+
     @app.post("/api/list-chung-tu/generate")
     def generate_list_chung_tu_endpoint(
         truck_info: str = Form(""),
+        trucks_json: str | None = Form(None),
         job_id: str | None = Form(None),
         file: UploadFile | None = File(None),
+        file_token: str | None = Form(None),
     ) -> JSONResponse:
-        if not truck_info or not truck_info.strip():
+        trucks_payload: list[dict] | None = None
+        if trucks_json is not None and trucks_json.strip():
+            try:
+                parsed = json.loads(trucks_json)
+            except ValueError:
+                return _domain_error_response(
+                    MultiTruckValidationError("Dữ liệu phân bổ xe và Pallet không đúng định dạng JSON.")
+                )
+            if not isinstance(parsed, list) or not parsed:
+                return _domain_error_response(
+                    MultiTruckValidationError("Danh sách xe đóng hàng không được để trống.")
+                )
+            for idx, item in enumerate(parsed, start=1):
+                if not isinstance(item, dict):
+                    return _domain_error_response(
+                        MultiTruckValidationError(f"Thông tin Xe {idx} không hợp lệ.")
+                    )
+                if not str(item.get("truck_info") or "").strip():
+                    return _domain_error_response(
+                        MissingTruckInfoError(
+                            f"Vui lòng nhập thông tin biển số xe và tên lái xe cho Xe {idx}."
+                        )
+                    )
+            trucks_payload = parsed
+        elif not truck_info or not truck_info.strip():
             return _domain_error_response(MissingTruckInfoError())
 
         with tempfile.TemporaryDirectory(prefix="tpv_lct_up_") as td:
-            explicit_file_sent = file is not None and bool(file.filename)
-            saved_xlsx = _save_upload(file, Path(td), "source.xlsx")
+            try:
+                saved_xlsx, _, explicit_file_sent = _stage_upload_or_token(
+                    file, file_token, Path(td), "source.xlsx"
+                )
+            except Exception as exc:
+                return _domain_error_response(exc)
             if explicit_file_sent and saved_xlsx is None:
                 return JSONResponse(
                     status_code=400,
@@ -792,6 +979,7 @@ def create_app(
                         job_id=None if saved_xlsx is not None else job_id_clean,
                         uploaded_xlsx=saved_xlsx,
                         jobs_root=jroot,
+                        trucks=trucks_payload,
                     )
                 if res["mode"] == "job":
                     res["download_url"] = f"/api/jobs/{res['job_id']}/files/bbgn"
@@ -841,6 +1029,8 @@ def create_app(
                         "zip_url": dec["zip_url"],
                         "pdf_preview_url": dec["pdf_preview_url"],
                         "list_chung_tu_truck_info": data.get("list_chung_tu_truck_info"),
+                        "list_chung_tu_truck_count": data.get("list_chung_tu_truck_count"),
+                        "list_chung_tu_trucks": data.get("list_chung_tu_trucks"),
                         "files": dec["files"],
                     }
                 )
